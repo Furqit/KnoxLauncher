@@ -1,0 +1,27 @@
+[package]
+name = "knox-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-only"
+authors = ["Furq <contactfurq@gmail.com>"]
+description = "Desktop launcher for Project Zomboid with mod profiles and loaders"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+
+[build-dependencies]
+embed-resource = "3"
+
+[features]
+default = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = 10 }
+perf = { level = "deny", priority = 9 }

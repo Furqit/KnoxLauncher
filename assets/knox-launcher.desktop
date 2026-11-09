@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Knox Launcher
+Comment=Launch Project Zomboid with mod loaders and profiles
+Exec=knox-launcher
+Icon=knox-launcher
+Terminal=false
+Categories=Game;
+StartupWMClass=knox-launcher
