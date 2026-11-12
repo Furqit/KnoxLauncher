@@ -1,0 +1,212 @@
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+
+use crate::model::Platform;
+
+pub const LINUX_STEAMCMD_URL: &str =
+    "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz";
+pub const WINDOWS_STEAMCMD_URL: &str =
+    "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip";
+
+#[must_use]
+pub fn current() -> Platform {
+    if cfg!(windows) { Platform::Windows } else { Platform::Linux }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub program: &'static str,
+    pub args: Vec<String>,
+}
+
+impl CommandSpec {
+    fn new(program: &'static str, args: impl IntoIterator<Item = String>) -> Self {
+        Self { program, args: args.into_iter().collect() }
+    }
+
+    pub fn spawn(&self) -> std::io::Result<Child> {
+        Command::new(self.program).args(&self.args).stdin(Stdio::null()).spawn()
+    }
+
+    pub fn output(&self) -> std::io::Result<Output> {
+        Command::new(self.program).args(&self.args).output()
+    }
+}
+
+#[must_use]
+pub fn open_path(platform: Platform, path: &Path) -> CommandSpec {
+    match platform {
+        Platform::Windows => CommandSpec::new("explorer", [path.display().to_string()]),
+        Platform::Linux => CommandSpec::new("xdg-open", [path.display().to_string()]),
+    }
+}
+
+#[must_use]
+pub fn open_url(platform: Platform, url: &str) -> CommandSpec {
+    match platform {
+        Platform::Windows => {
+            CommandSpec::new("rundll32", ["url.dll,FileProtocolHandler".to_owned(), url.to_owned()])
+        }
+        Platform::Linux => CommandSpec::new("xdg-open", [url.to_owned()]),
+    }
+}
+
+#[cfg(windows)]
+#[must_use]
+pub fn game_pid() -> Option<u32> {
+    windows_game_pid()
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn game_pid() -> Option<u32> {
+    linux_game_pid()
+}
+
+pub fn stop_game(pid: u32) -> std::io::Result<()> {
+    let status = if cfg!(windows) {
+        Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status()?
+    } else {
+        Command::new("kill").arg(pid.to_string()).status()?
+    };
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("stop failed: {status}")))
+    }
+}
+
+#[cfg(not(windows))]
+fn linux_game_pid() -> Option<u32> {
+    for entry in std::fs::read_dir("/proc").ok()? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&cmdline).replace('\0', " ").to_ascii_lowercase();
+        if text.contains("projectzomboid") && !text.contains("knox-launcher") {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn windows_game_pid() -> Option<u32> {
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'projectzomboid|pzexeconfig' } | Select-Object -First 1 -ExpandProperty ProcessId",
+        ])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+#[must_use]
+pub fn config_dir(
+    platform: Platform,
+    home: Option<&Path>,
+    xdg_config: Option<&Path>,
+    appdata: Option<&Path>,
+) -> Option<PathBuf> {
+    match platform {
+        Platform::Windows => appdata.map(|dir| dir.join("knox-launcher")),
+        Platform::Linux => xdg_config
+            .map(|dir| dir.join("knox-launcher"))
+            .or_else(|| home.map(|dir| dir.join(".config/knox-launcher"))),
+    }
+}
+
+#[must_use]
+pub fn local_data_dir(
+    platform: Platform,
+    home: Option<&Path>,
+    xdg_data: Option<&Path>,
+    local_appdata: Option<&Path>,
+) -> Option<PathBuf> {
+    match platform {
+        Platform::Windows => local_appdata.map(|dir| dir.join("knox-launcher")),
+        Platform::Linux => xdg_data
+            .map(|dir| dir.join("knox-launcher"))
+            .or_else(|| home.map(|dir| dir.join(".local/share/knox-launcher"))),
+    }
+}
+
+#[must_use]
+pub fn steamcmd_root(
+    platform: Platform,
+    home: Option<&Path>,
+    xdg_data: Option<&Path>,
+    local_appdata: Option<&Path>,
+) -> Option<PathBuf> {
+    local_data_dir(platform, home, xdg_data, local_appdata).map(|dir| dir.join("steamcmd"))
+}
+
+#[must_use]
+pub fn steamcmd_names(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Windows => &["steamcmd.exe"],
+        Platform::Linux => &["steamcmd", "steamcmd.sh"],
+    }
+}
+
+#[must_use]
+pub fn steamcmd_known_paths(platform: Platform, home: Option<&Path>) -> Vec<PathBuf> {
+    match platform {
+        Platform::Windows => vec![
+            PathBuf::from(r"C:\Program Files (x86)\Steam\steamcmd\steamcmd.exe"),
+            PathBuf::from(r"C:\Program Files\Steam\steamcmd\steamcmd.exe"),
+        ],
+        Platform::Linux => {
+            let mut paths = Vec::new();
+            if let Some(home) = home {
+                paths.push(home.join(".steam/steamcmd/steamcmd.sh"));
+                paths.push(home.join(".local/share/Steam/steamcmd/steamcmd.sh"));
+            }
+            paths
+        }
+    }
+}
+
+#[must_use]
+pub fn pause_process(platform: Platform, pid: &str) -> Option<CommandSpec> {
+    match platform {
+        Platform::Linux => Some(CommandSpec::new("kill", ["-STOP".to_owned(), pid.to_owned()])),
+        Platform::Windows => None,
+    }
+}
+
+#[must_use]
+pub fn resume_process(platform: Platform, pid: &str) -> Option<CommandSpec> {
+    match platform {
+        Platform::Linux => Some(CommandSpec::new("kill", ["-CONT".to_owned(), pid.to_owned()])),
+        Platform::Windows => None,
+    }
+}
+
+#[must_use]
+pub fn folder_dialog(start: &Path) -> CommandSpec {
+    let script = format!(
+        "$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.SelectedPath = {}; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $d.SelectedPath }}",
+        ps_quote(&start.display().to_string())
+    );
+    powershell(script)
+}
+
+fn powershell(script: String) -> CommandSpec {
+    CommandSpec::new(
+        "powershell",
+        ["-NoProfile".to_owned(), "-STA".to_owned(), "-Command".to_owned(), script],
+    )
+}
+
+fn ps_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
