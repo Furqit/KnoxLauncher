@@ -5,4 +5,6 @@ pub mod install;
 pub mod launch;
 pub mod loaders;
 pub mod model;
+pub mod mods;
 pub mod store;
+pub mod validate;
