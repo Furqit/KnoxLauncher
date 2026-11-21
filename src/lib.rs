@@ -1,5 +1,6 @@
 extern crate self as knox_launcher;
 
+pub mod app;
 pub mod core;
 pub mod platform;
 pub mod services;
