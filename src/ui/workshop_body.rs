@@ -1,0 +1,552 @@
+use super::*;
+use gpui_kit::{FontStyle, HighlightStyle, Hsla, StrikethroughStyle, StyledText, UnderlineStyle};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct InlineStyle {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    link: bool,
+}
+
+#[derive(Default)]
+struct Rich {
+    text: String,
+    marks: Vec<(usize, usize, InlineStyle)>,
+}
+
+impl Rich {
+    fn push(&mut self, text: &str, style: InlineStyle) {
+        if text.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(text);
+        let end = self.text.len();
+        if style == InlineStyle::default() {
+            return;
+        }
+        if let Some((_, last_end, last_style)) = self.marks.last_mut()
+            && *last_end == start
+            && *last_style == style
+        {
+            *last_end = end;
+            return;
+        }
+        self.marks.push((start, end, style));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+}
+
+enum Block {
+    Heading(u8, Rich),
+    Paragraph { rich: Rich, quote: bool },
+    List { ordered: bool, items: Vec<Rich> },
+    Code(String),
+    Image(String),
+    Rule,
+}
+
+struct Parser {
+    blocks: Vec<Block>,
+    rich: Rich,
+    heading: Option<u8>,
+    list: Option<bool>,
+    items: Vec<Rich>,
+    item: Rich,
+    quote: u32,
+    code: Option<String>,
+    image: Option<String>,
+    noparse: bool,
+    bold: u32,
+    italic: u32,
+    underline: u32,
+    strike: u32,
+    link: u32,
+    pending_newlines: u32,
+}
+
+impl Parser {
+    fn new() -> Self {
+        Self {
+            blocks: Vec::new(),
+            rich: Rich::default(),
+            heading: None,
+            list: None,
+            items: Vec::new(),
+            item: Rich::default(),
+            quote: 0,
+            code: None,
+            image: None,
+            noparse: false,
+            bold: 0,
+            italic: 0,
+            underline: 0,
+            strike: 0,
+            link: 0,
+            pending_newlines: 0,
+        }
+    }
+
+    fn style(&self) -> InlineStyle {
+        InlineStyle {
+            bold: self.bold > 0,
+            italic: self.italic > 0,
+            underline: self.underline > 0,
+            strike: self.strike > 0,
+            link: self.link > 0,
+        }
+    }
+
+    fn target(&mut self) -> &mut Rich {
+        if self.list.is_some() { &mut self.item } else { &mut self.rich }
+    }
+
+    fn push(&mut self, text: &str) {
+        let style = self.style();
+        self.target().push(text, style);
+    }
+
+    fn space(&mut self) {
+        if self.pending_newlines >= 2 {
+            self.flush();
+        } else if self.pending_newlines == 1 && !self.target().is_empty() {
+            self.push(" ");
+        }
+        self.pending_newlines = 0;
+    }
+
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(code) = self.code.as_mut() {
+            code.push_str(text);
+            return;
+        }
+        if let Some(image) = self.image.as_mut() {
+            image.push_str(&decode_entities(text));
+            return;
+        }
+        self.space();
+        self.push(&decode_entities(text));
+    }
+
+    fn newline(&mut self) {
+        if let Some(code) = self.code.as_mut() {
+            code.push('\n');
+            return;
+        }
+        if self.image.is_some() {
+            return;
+        }
+        if self.heading.is_some() {
+            self.push(" ");
+            return;
+        }
+        if self.list.is_some() {
+            self.pending_newlines = 1;
+            return;
+        }
+        self.pending_newlines += 1;
+    }
+
+    fn flush(&mut self) {
+        self.pending_newlines = 0;
+        if self.list.is_some() {
+            self.flush_item();
+            return;
+        }
+        let rich = std::mem::take(&mut self.rich);
+        if let Some(level) = self.heading.take() {
+            if !rich.is_empty() {
+                self.blocks.push(Block::Heading(level, rich));
+            }
+        } else if !rich.is_empty() {
+            self.blocks.push(Block::Paragraph { rich, quote: self.quote > 0 });
+        }
+    }
+
+    fn flush_item(&mut self) {
+        self.pending_newlines = 0;
+        let item = std::mem::take(&mut self.item);
+        if !item.is_empty() {
+            self.items.push(item);
+        }
+    }
+
+    fn close_list(&mut self) {
+        self.flush_item();
+        if let Some(ordered) = self.list.take()
+            && !self.items.is_empty()
+        {
+            self.blocks.push(Block::List { ordered, items: std::mem::take(&mut self.items) });
+        }
+    }
+
+    fn tag(&mut self, inner: &str) {
+        let lower = inner.trim().to_ascii_lowercase();
+        let name = lower.split('=').next().unwrap_or("").trim();
+        let closing = name.starts_with('/');
+        let key = name.trim_start_matches('/');
+
+        if key == "noparse" {
+            self.noparse = !closing;
+            return;
+        }
+        if self.noparse {
+            self.push(&format!("[{inner}]"));
+            return;
+        }
+
+        if self.code.is_some() {
+            if key == "code" && closing {
+                let code = self.code.take().unwrap_or_default();
+                if !code.trim().is_empty() {
+                    self.blocks.push(Block::Code(code.trim_end().to_owned()));
+                }
+            } else if let Some(code) = self.code.as_mut() {
+                code.push_str(&format!("[{inner}]"));
+            }
+            return;
+        }
+
+        if self.image.is_some() {
+            if key == "img" && closing {
+                let url = self.image.take().unwrap_or_default().trim().to_owned();
+                if !url.is_empty() {
+                    self.blocks.push(Block::Image(url));
+                }
+            } else if let Some(image) = self.image.as_mut() {
+                image.push_str(&format!("[{inner}]"));
+            }
+            return;
+        }
+
+        match (closing, key) {
+            (true, "b") => self.bold = self.bold.saturating_sub(1),
+            (false, "b") => self.bold += 1,
+            (true, "i") => self.italic = self.italic.saturating_sub(1),
+            (false, "i") => self.italic += 1,
+            (true, "u") => self.underline = self.underline.saturating_sub(1),
+            (false, "u") => self.underline += 1,
+            (true, "s" | "strike") => self.strike = self.strike.saturating_sub(1),
+            (false, "s" | "strike") => self.strike += 1,
+            (true, "url") => self.link = self.link.saturating_sub(1),
+            (false, "url") => self.link += 1,
+            (false, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+                self.flush();
+                self.heading = key[1..].parse::<u8>().ok();
+            }
+            (true, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => self.flush(),
+            (false, "hr") => {
+                self.flush();
+                self.blocks.push(Block::Rule);
+            }
+            (false, "br") => self.newline(),
+            (false, "list") => {
+                self.flush();
+                self.list = Some(false);
+            }
+            (false, "olist") => {
+                self.flush();
+                self.list = Some(true);
+            }
+            (true, "list" | "olist") => self.close_list(),
+            (false, "*") => {
+                if self.list.is_some() {
+                    self.flush_item();
+                } else {
+                    self.push("*");
+                }
+            }
+            (false, "img") => {
+                self.flush();
+                self.image = Some(String::new());
+            }
+            (false, "code") => {
+                self.flush();
+                self.code = Some(String::new());
+            }
+            (false, "quote") => {
+                self.flush();
+                self.quote += 1;
+            }
+            (true, "quote") => {
+                self.flush();
+                self.quote = self.quote.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        if self.list.is_some() {
+            self.close_list();
+        } else {
+            self.flush();
+        }
+        self.blocks
+    }
+}
+
+fn decode_entities(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('&') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(
+        text.replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " "),
+    )
+}
+
+fn known_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "b" | "i"
+            | "u"
+            | "s"
+            | "strike"
+            | "spoiler"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "hr"
+            | "br"
+            | "list"
+            | "olist"
+            | "*"
+            | "url"
+            | "img"
+            | "code"
+            | "quote"
+            | "noparse"
+            | "color"
+            | "size"
+            | "font"
+            | "center"
+            | "left"
+            | "right"
+            | "table"
+            | "tr"
+            | "td"
+            | "th"
+            | "previewyoutube"
+            | "video"
+            | "audio"
+            | "oembed"
+            | "plain"
+    )
+}
+
+fn tag_at(input: &str, start: usize) -> Option<(String, usize)> {
+    let rest = &input[start + 1..];
+    let close = rest.find(']')?;
+    if close > 120 {
+        return None;
+    }
+    let inner = &rest[..close];
+    if inner.contains('\n') || inner.contains('[') || inner.contains(']') {
+        return None;
+    }
+    let name =
+        inner.trim().split('=').next().unwrap_or("").trim_start_matches('/').to_ascii_lowercase();
+    if name.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '*') {
+        return None;
+    }
+    if !known_tag(&name) {
+        return None;
+    }
+    Some((inner.to_owned(), start + 1 + close + 1))
+}
+
+fn parse(input: &str) -> Vec<Block> {
+    let mut parser = Parser::new();
+    let mut index = 0;
+    while index < input.len() {
+        let ch = input[index..].chars().next().unwrap_or(' ');
+        if ch == '[' {
+            if let Some((inner, end)) = tag_at(input, index) {
+                parser.tag(&inner);
+                index = end;
+                continue;
+            }
+            parser.text("[");
+            index += 1;
+            continue;
+        }
+        if ch == '\n' {
+            parser.newline();
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut end = index;
+        while end < input.len() {
+            let current = input[end..].chars().next().unwrap_or(' ');
+            if current == '[' || current == '\n' {
+                break;
+            }
+            end += current.len_utf8();
+        }
+        parser.text(&input[start..end]);
+        index = end;
+    }
+    parser.finish()
+}
+
+fn highlights(rich: &Rich) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    rich.marks
+        .iter()
+        .map(|(start, end, style)| {
+            let mut highlight = HighlightStyle::default();
+            if style.bold {
+                highlight.font_weight = Some(FontWeight::SEMIBOLD);
+            }
+            if style.italic {
+                highlight.font_style = Some(FontStyle::Italic);
+            }
+            if style.underline || style.link {
+                highlight.underline =
+                    Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+            }
+            if style.strike {
+                highlight.strikethrough =
+                    Some(StrikethroughStyle { thickness: px(1.), color: None });
+            }
+            if style.link {
+                highlight.color = Some(Hsla::from(rgb(ACCENT)));
+            }
+            (*start..*end, highlight)
+        })
+        .collect()
+}
+
+fn rich_text(rich: &Rich) -> StyledText {
+    StyledText::new(rich.text.clone()).with_highlights(highlights(rich))
+}
+
+fn paragraph(rich: &Rich, quote: bool) -> Div {
+    let mut el = sans(div(), 13.)
+        .line_height(px(20.))
+        .text_color(rgb(if quote { TEXT } else { MUTED }))
+        .child(rich_text(rich));
+    if quote {
+        el = el.border_l_2().border_color(rgb(ACCENT)).pl_3();
+    }
+    el
+}
+
+fn list(ordered: bool, items: &[Rich]) -> Div {
+    let mut rows = div().flex().flex_col().gap_2();
+    for (index, item) in items.iter().enumerate() {
+        let marker = if ordered { format!("{}.", index + 1) } else { "\u{2022}".to_owned() };
+        rows = rows.child(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    sans(div(), 13.)
+                        .w(px(20.))
+                        .flex_shrink_0()
+                        .text_color(rgb(MUTED))
+                        .child(marker),
+                )
+                .child(
+                    sans(div(), 13.)
+                        .flex_1()
+                        .min_w_0()
+                        .line_height(px(20.))
+                        .text_color(rgb(MUTED))
+                        .child(rich_text(item)),
+                ),
+        );
+    }
+    rows
+}
+
+fn render_block(block: Block, images: &std::collections::HashMap<String, PathBuf>) -> Div {
+    match block {
+        Block::Heading(level, rich) => {
+            let size = match level {
+                1 => 20.,
+                2 => 16.,
+                3 => 14.,
+                _ => 13.,
+            };
+            let weight = if level <= 2 { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
+            let mut el = sans(div(), size)
+                .font_weight(weight)
+                .line_height(px(size + 6.))
+                .text_color(rgb(TEXT))
+                .child(rich_text(&rich));
+            if level == 1 {
+                el = el.mt_1();
+            }
+            el
+        }
+        Block::Paragraph { rich, quote } => paragraph(&rich, quote),
+        Block::List { ordered, items } => list(ordered, &items),
+        Block::Code(text) => mono(div(), 12.)
+            .w_full()
+            .rounded(px(6.))
+            .bg(rgb(CARD_2))
+            .p_3()
+            .text_color(rgb(TEXT))
+            .line_height(px(18.))
+            .child(StyledText::new(text)),
+        Block::Image(url) => {
+            if let Some(path) = images.get(&url) {
+                let badge = url.contains("shields.io");
+                let image = img(path.clone()).object_fit(ObjectFit::Contain);
+                let image = if badge {
+                    image.h(px(24.)).max_w(gpui_kit::relative(1.0))
+                } else {
+                    image.w_full().max_h(px(460.))
+                };
+                div().w_full().rounded(px(6.)).overflow_hidden().bg(rgb(CARD_2)).child(image)
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(div(), 16.).text_color(rgb(MUTED)).child("image"))
+                    .child(sans(div(), 12.).truncate().text_color(rgb(ACCENT)).child(url))
+            }
+        }
+        Block::Rule => div().w_full().h(px(1.)).bg(rgb(RULE)).my_1(),
+    }
+}
+
+pub(crate) fn image_urls(description: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for block in parse(description) {
+        if let Block::Image(url) = block
+            && !urls.contains(&url)
+        {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
+pub(super) fn view(description: &str, images: &std::collections::HashMap<String, PathBuf>) -> Div {
+    let mut body = div().flex().flex_col().gap_3().w_full().min_w_0();
+    for block in parse(description) {
+        body = body.child(render_block(block, images));
+    }
+    body
+}
