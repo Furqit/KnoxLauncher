@@ -4,6 +4,7 @@ pub mod app;
 pub mod core;
 pub mod platform;
 pub mod services;
+pub mod ui;
 
 pub use core::{activefile, config, hash, install, launch, loaders, model, mods, profile, profiles, settings, store, targets, validate};
 pub use services::{steam_bridge, steamcmd, workshop};

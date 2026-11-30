@@ -17,6 +17,7 @@ sha2 = "0.10"
 thiserror = "2"
 ureq = "3"
 walkdir = "2"
+gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 steamworks = { version = "0.13.1", optional = true }
 
@@ -25,6 +26,7 @@ embed-resource = "3"
 
 [features]
 default = []
+x11 = ["gpui-kit/x11"]
 steam = ["dep:steamworks"]
 
 [lints.rust]
