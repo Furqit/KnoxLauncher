@@ -55,6 +55,10 @@ impl Render for KnoxApp {
             })
             .detach();
         }
+        if !self.update_started {
+            self.update_started = true;
+            self.start_update_watch(cx);
+        }
         if self.browse_input.is_none() {
             let input = cx.new(|cx| {
                 InputState::new(window, cx).placeholder(
@@ -186,6 +190,7 @@ impl Render for KnoxApp {
             self.blocked_dialog = false;
         }
 
+        let update_banner = self.render_update_banner(cx);
         let mut root = div()
             .relative()
             .size_full()
@@ -224,6 +229,7 @@ impl Render for KnoxApp {
                     .flex()
                     .flex_col()
                     .child(self.render_topbar(window, cx))
+                    .children(update_banner)
                     .child(
                         div().id("page").flex_1().min_h_0().overflow_scroll().child(
                             div()

@@ -1,0 +1,233 @@
+use super::super::*;
+
+impl KnoxApp {
+    pub(in crate::ui) fn start_update_watch(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(8)).await;
+            loop {
+                if this.update(cx, |this, cx| this.check_update(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(6 * 60 * 60)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn check_update(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.update,
+            UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
+        ) {
+            return;
+        }
+        let seq = self.update_seq.wrapping_add(1);
+        self.update_seq = seq;
+        self.update = UpdateUi::Checking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { update::check_latest(env!("CARGO_PKG_VERSION")) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.update_seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(Some(found)) => {
+                        let version = found.manifest.version.clone();
+                        this.update = UpdateUi::Downloading { version };
+                        this.download_update(found, seq, cx);
+                    }
+                    Ok(None) => {
+                        this.update = UpdateUi::Idle;
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        eprintln!("update check failed: {error}");
+                        this.update = UpdateUi::Idle;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn download_update(
+        &mut self,
+        found: update::AvailableUpdate,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let ready = found.clone();
+        cx.spawn(async move |this, cx| {
+            let result =
+                cx.background_executor().spawn(async move { update::download(&found) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.update_seq != seq {
+                    if let Ok(path) = &result {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return;
+                }
+                this.update = match result {
+                    Ok(path) => UpdateUi::Ready { path, update: ready },
+                    Err(error) => UpdateUi::Failed { message: error.to_string() },
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        let result = match &self.update {
+            UpdateUi::Ready { path, update } => update::restart_and_install(path, update),
+            _ => return,
+        };
+        match result {
+            Ok(()) => {
+                self.update = UpdateUi::Restarting;
+                cx.notify();
+                cx.quit();
+            }
+            Err(error) => {
+                self.update = UpdateUi::Failed { message: error.to_string() };
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in crate::ui) fn render_update_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        match &self.update {
+            UpdateUi::Downloading { version } => {
+                let banner = div()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .bg(rgb(0x101a13))
+                    .border_b_1()
+                    .border_color(rgb(0x1e3a27))
+                    .child(icon(div(), 15.).text_color(rgb(SAFE)).child("downloading"))
+                    .child(
+                        sans(div(), 12.)
+                            .text_color(rgb(TEXT))
+                            .child(format!("Downloading update v{version} in the background")),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        mono(div(), 11.)
+                            .text_color(rgb(MUTED))
+                            .child("You can keep using the launcher"),
+                    )
+                    .child(self.text_button("Dismiss", "update-dismiss", cx, |this, cx| {
+                        this.update_seq = this.update_seq.wrapping_add(1);
+                        this.update = UpdateUi::Idle;
+                        cx.notify();
+                    }));
+                Some(div().child(if ANIMATE {
+                    banner
+                        .with_animation(
+                            format!("update-banner-{version}"),
+                            Animation::new(Duration::from_millis(180))
+                                .with_easing(ease_out_quint()),
+                            |el, delta| el.opacity(delta),
+                        )
+                        .into_any_element()
+                } else {
+                    banner.into_any_element()
+                }))
+            }
+            UpdateUi::Ready { update, .. } => Some(
+                div()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .bg(rgb(0x101a13))
+                    .border_b_1()
+                    .border_color(rgb(0x1e3a27))
+                    .child(icon(div(), 16.).text_color(rgb(SAFE)).child("system_update"))
+                    .child(
+                        sans(div(), 12.)
+                            .text_color(rgb(TEXT))
+                            .child(format!("Update v{} is ready", update.manifest.version)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("update-restart")
+                            .tag(|| "top:update-restart".to_string())
+                            .role(gpui_kit::Role::Button)
+                            .aria_label("Restart to update")
+                            .interactive()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_4()
+                            .py_1()
+                            .rounded(px(4.))
+                            .bg(rgb(BLUE))
+                            .text_color(rgb(INK))
+                            .hover(hover_dim)
+                            .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
+                            .child(icon(div(), 15.).child("restart_alt"))
+                            .child(sans(div(), 12.).child("Restart to update")),
+                    ),
+            ),
+            UpdateUi::Failed { message } => Some(
+                div()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .bg(rgb(0x1d1113))
+                    .border_b_1()
+                    .border_color(rgb(0x4a1d22))
+                    .child(icon(div(), 16.).text_color(rgb(RUST)).child("error"))
+                    .child(
+                        sans(div().truncate(), 12.)
+                            .text_color(rgb(RUST))
+                            .child(format!("Update failed: {message}")),
+                    )
+                    .child(div().flex_1())
+                    .child(self.text_button("Retry", "update-retry", cx, |this, cx| {
+                        this.update = UpdateUi::Idle;
+                        this.check_update(cx);
+                    }))
+                    .child(self.text_button("Dismiss", "update-dismiss", cx, |this, cx| {
+                        this.update = UpdateUi::Idle;
+                        cx.notify();
+                    })),
+            ),
+            UpdateUi::Restarting => Some(
+                div()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .bg(rgb(0x101a13))
+                    .border_b_1()
+                    .border_color(rgb(0x1e3a27))
+                    .child(spinner("update-restart-spinner", 16., SAFE))
+                    .child(
+                        sans(div(), 12.)
+                            .text_color(rgb(TEXT))
+                            .child("Restarting to install the update"),
+                    ),
+            ),
+            UpdateUi::Idle | UpdateUi::Checking => None,
+        }
+    }
+}

@@ -9,6 +9,7 @@ use crate::app::Session;
 use crate::model::{Install, InstallSource, LoaderKind, Platform};
 use crate::mods::InstalledMod;
 use crate::steamcmd;
+use crate::update;
 use crate::validate::{IssueKind, Severity};
 use crate::workshop;
 use gpui_kit::Focusable as _;
@@ -277,6 +278,15 @@ pub struct DownloadUi {
     error: Option<String>,
 }
 
+pub enum UpdateUi {
+    Idle,
+    Checking,
+    Downloading { version: String },
+    Ready { path: PathBuf, update: update::AvailableUpdate },
+    Failed { message: String },
+    Restarting,
+}
+
 pub struct KnoxApp {
     session: Session,
     status: String,
@@ -391,6 +401,9 @@ pub struct KnoxApp {
     game_running: bool,
     game_pid: Option<u32>,
     game_watch_started: bool,
+    update: UpdateUi,
+    update_seq: u64,
+    update_started: bool,
 }
 
 #[derive(Clone, Copy)]

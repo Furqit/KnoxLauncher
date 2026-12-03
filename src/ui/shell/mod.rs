@@ -142,6 +142,9 @@ impl KnoxApp {
             game_running: false,
             game_pid: None,
             game_watch_started: false,
+            update: UpdateUi::Idle,
+            update_seq: 0,
+            update_started: false,
         };
         app.refresh_session_caches();
         app

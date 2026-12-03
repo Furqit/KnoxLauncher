@@ -3,6 +3,9 @@ use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use knox_launcher::ui::KnoxApp;
 
 fn main() {
+    if knox_launcher::update::run_helper() {
+        return;
+    }
     application().run(|cx: &mut App| {
         knox_launcher::ui::init_kit(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
