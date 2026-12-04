@@ -1,0 +1,6 @@
+VERSION = 1,
+
+maps
+{
+    map = Muldraugh, KY,
+}

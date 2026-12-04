@@ -1,0 +1,23 @@
+VERSION = 1,
+
+// kept by hand
+custom
+{
+    setting = alpha,
+    other = Muldraugh, KY,
+}
+
+mods
+{
+    mod = Old,
+    // hand note
+    tweak = value,
+}
+
+maps
+{
+    map = Muldraugh, KY,
+    map = West Point, KY,
+}
+
+footer = yes,

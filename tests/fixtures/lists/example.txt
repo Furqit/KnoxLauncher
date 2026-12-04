@@ -1,0 +1,12 @@
+VERSION = 1,
+
+mods
+{
+    mod = ZombieBuddy,
+    mod = CVI,
+}
+
+maps
+{
+    map = Muldraugh, KY,
+}

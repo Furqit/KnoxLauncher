@@ -1,0 +1,6 @@
+VERSION = 2,
+
+mods
+{
+    mod = A,
+}

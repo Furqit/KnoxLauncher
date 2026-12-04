@@ -1,0 +1,13 @@
+{
+  "mainClass": "zombie/Main",
+  "classpath": [
+    ".",
+    "projectzomboid.jar"
+  ],
+  "vmArgs": [
+    "-Xmx4096m",
+    "-javaagent:/old/install/NPCFW.jar",
+    "-agentlib:jdwp=transport=dt_socket,server=n",
+    "-Dzombie.debug=true"
+  ]
+}

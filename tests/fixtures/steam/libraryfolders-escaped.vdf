@@ -1,0 +1,15 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"PaTh"		"@LIB@"
+		"apps"
+		{
+			"108600"		"1"
+			"nested"
+			{
+				"path"		"missing-library"
+			}
+		}
+	}
+}
