@@ -197,7 +197,6 @@ impl KnoxApp {
                                             this.steamcmd_stage =
                                                 "Downloading SteamCMD".to_owned();
                                             this.downloads_open = true;
-                                            this.download_open = false;
                                             cx.notify();
 
                                             let progress = Arc::new(Mutex::new(

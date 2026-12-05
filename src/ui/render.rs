@@ -13,15 +13,11 @@ impl Render for KnoxApp {
                     } else if this.session.report.issues.is_empty() {
                         "Ready".to_owned()
                     } else {
-                        let blocks = this
-                            .session
-                            .report
-                            .issues
-                            .iter()
-                            .filter(|issue| issue.severity == Severity::Block)
-                            .count();
-                        format!("{blocks} checks need attention")
+                        let blocks = this.session.report.blocks();
+                        format!("{blocks} issues need attention")
                     };
+                    this.install_missing_profile_loader(cx);
+                    this.start_mod_matching(cx);
                     cx.notify();
                 },
                 cx,
@@ -133,8 +129,6 @@ impl Render for KnoxApp {
             Some("detail")
         } else if self.blocked_dialog {
             Some("blocked")
-        } else if self.download.is_some() && self.download_open {
-            Some("download")
         } else if self.browse_open.is_some() {
             Some("browse")
         } else if self.quickfix_open {
@@ -166,8 +160,6 @@ impl Render for KnoxApp {
             Some(format!("detail:{id}"))
         } else if self.blocked_dialog {
             Some("blocked".to_owned())
-        } else if self.download.is_some() && self.download_open {
-            Some("download".to_owned())
         } else if self.profile_share.is_some() {
             Some("profile-share".to_owned())
         } else if self.profile_dialog.is_some() {
@@ -333,9 +325,6 @@ impl Render for KnoxApp {
         }
         if self.blocked_dialog {
             root = root.child(self.render_blocked_dialog(cx));
-        }
-        if self.download.is_some() && self.download_open {
-            root = root.child(self.render_download_dialog(cx));
         }
         if self.config_edit.is_some() {
             root = root.child(self.render_config_edit(cx));

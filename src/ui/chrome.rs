@@ -293,7 +293,6 @@ impl KnoxApp {
         if self.blocked_dialog
             || self.confirm.is_some()
             || self.detail.is_some()
-            || (self.download.is_some() && self.download_open)
             || self.config_edit.is_some()
             || self.profile_dialog.is_some()
             || self.browse_open.is_some()
@@ -388,7 +387,6 @@ impl KnoxApp {
         self.detail.is_some()
             || self.browse_open.is_some()
             || self.blocked_dialog
-            || (self.download.is_some() && self.download_open)
             || self.confirm.is_some()
             || self.profile_dialog.is_some()
             || self.profile_share.is_some()
@@ -471,11 +469,6 @@ impl KnoxApp {
         }
         if self.browse_open.is_some() {
             self.browse_open = None;
-            cx.notify();
-            return;
-        }
-        if self.download.is_some() && self.download_open {
-            self.download_open = false;
             cx.notify();
         }
     }

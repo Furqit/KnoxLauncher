@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::activefile::ActiveList;
+use crate::loaders;
 use crate::model::LoaderKind;
 use crate::mods::InstalledMod;
 
@@ -39,6 +40,27 @@ impl Report {
     pub fn can_launch(&self) -> bool {
         !self.issues.iter().any(|issue| issue.severity == Severity::Block)
     }
+
+    #[must_use]
+    pub fn blocks(&self) -> usize {
+        self.issues.iter().filter(|issue| issue.severity == Severity::Block).count()
+    }
+
+    #[must_use]
+    pub fn warns(&self) -> usize {
+        self.issues.iter().filter(|issue| issue.severity == Severity::Warn).count()
+    }
+}
+
+fn resolve_requirement<'a>(required: &str, mods: &'a [InstalledMod]) -> Option<&'a str> {
+    mods.iter()
+        .find(|item| item.id == required)
+        .or_else(|| {
+            mods.iter().find(|item| {
+                item.workshop_id.is_some_and(|workshop| workshop.to_string() == required)
+            })
+        })
+        .map(|item| item.id.as_str())
 }
 
 #[must_use]
@@ -80,23 +102,28 @@ pub fn validate(
             continue;
         }
         for required in &installed.requires {
-            if enabled.contains(required.as_str()) {
+            if loaders::is_loader_requirement(required) {
                 continue;
             }
-            let (message, fixes) = if by_id.contains_key(required.as_str()) {
+            let resolved = resolve_requirement(required, mods);
+            let target = resolved.unwrap_or(required.as_str());
+            if enabled.contains(target) {
+                continue;
+            }
+            let (message, fixes) = if resolved.is_some() {
                 (
                     format!(
                         "`{}` requires `{}`, which is installed but disabled",
-                        installed.id, required
+                        installed.id, target
                     ),
-                    vec![format!("enable `{required}`")],
+                    vec![format!("enable `{target}`")],
                 )
             } else {
                 (
-                    format!("`{}` requires `{}`, which is not installed", installed.id, required),
+                    format!("`{}` requires `{}`, which is not installed", installed.id, target),
                     vec![
-                        format!("install `{required}`"),
-                        format!("remove `{required}` from `{}`'s require list", installed.id),
+                        format!("install `{target}`"),
+                        format!("remove `{target}` from `{}`'s require list", installed.id),
                     ],
                 )
             };
@@ -104,8 +131,8 @@ pub fn validate(
                 severity: Severity::Block,
                 kind: IssueKind::MissingRequirement {
                     mod_id: installed.id.clone(),
-                    requirement: required.clone(),
-                    installed: by_id.contains_key(required.as_str()),
+                    requirement: target.to_owned(),
+                    installed: resolved.is_some(),
                 },
                 message,
                 fixes,

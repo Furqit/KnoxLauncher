@@ -24,7 +24,7 @@ impl KnoxApp {
                 .iter()
                 .filter(|issue| issue.severity == Severity::Block)
                 .count();
-            format!("{blocks} checks need attention")
+            format!("{blocks} issues need attention")
         };
         let mut app = Self {
             session,
@@ -57,8 +57,8 @@ impl KnoxApp {
             blocked_dialog: false,
             blocked_rows: Vec::new(),
             blocked_fade_seq: 0,
+            issues_expanded: std::collections::HashSet::new(),
             download: None,
-            download_open: false,
             download_queue: Vec::new(),
             download_done: Vec::new(),
             download_seq: 0,
@@ -131,6 +131,12 @@ impl KnoxApp {
             mod_recent: std::collections::HashMap::new(),
             mod_tags: std::collections::HashMap::new(),
             mod_covers: std::collections::HashMap::new(),
+            mod_creators: std::collections::HashMap::new(),
+            mod_workshop_details: std::collections::HashMap::new(),
+            mod_matched: std::collections::HashMap::new(),
+            mod_images: std::collections::HashMap::new(),
+            mod_matches_loaded: false,
+            mod_matches_checked: false,
             mod_updates: std::collections::HashSet::new(),
             mod_subscribers: std::collections::HashMap::new(),
             mod_updates_checked: false,
@@ -225,19 +231,13 @@ impl KnoxApp {
         if screen == Screen::Config {
             self.load_config(cx);
         }
-        let blocks = self
-            .session
-            .report
-            .issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Block)
-            .count();
+        let blocks = self.session.report.blocks();
         self.status = if self.session.install.is_none() {
             "No install found".to_owned()
         } else if blocks == 0 {
             "Ready".to_owned()
         } else {
-            format!("{blocks} checks need attention")
+            format!("{blocks} issues need attention")
         };
         cx.notify();
     }

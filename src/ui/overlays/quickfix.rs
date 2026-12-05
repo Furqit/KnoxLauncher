@@ -1,123 +1,120 @@
 use super::super::*;
+use super::issue_groups::{IssueGroup, group_header};
+
+fn issue_row(
+    title: String,
+    detail: String,
+    actions: Vec<gpui_kit::AnyElement>,
+    block: bool,
+) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap_4()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(RULE))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    div()
+                        .mt_1()
+                        .size(px(if block { 8. } else { 6. }))
+                        .rounded_full()
+                        .bg(rgb(if block { BLUE } else { MUTED })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    sans(div().truncate(), 12.)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT))
+                                        .child(title),
+                                )
+                                .child(
+                                    mono(div().flex_shrink_0(), 9.)
+                                        .text_color(rgb(if block { ACCENT } else { MUTED }))
+                                        .child(if block {
+                                            "Block".to_owned()
+                                        } else {
+                                            "Warn".to_owned()
+                                        }),
+                                ),
+                        )
+                        .child(sans(div().truncate(), 10.).text_color(rgb(MUTED)).child(detail)),
+                ),
+        )
+        .child(div().flex().items_center().gap_1().flex_shrink_0().children(actions))
+}
+
+fn notice_row(notice: &str) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(RULE))
+        .child(div().mt_1().size(px(6.)).rounded_full().bg(rgb(MUTED)))
+        .child(sans(div(), 10.).text_color(rgb(MUTED)).child(notice.to_owned()))
+}
 
 impl KnoxApp {
     pub(in crate::ui) fn render_quickfix(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let blocks = self
-            .session
-            .report
-            .issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Block)
-            .count();
-        let warns = self.session.report.issues.len().saturating_sub(blocks)
-            + self.session.load_notices.len();
-        let mut rows = div().flex().flex_col();
-        for notice in &self.session.load_notices {
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(RULE))
-                    .child(div().mt_1().size(px(6.)).rounded_full().bg(rgb(MUTED)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .min_w_0()
-                            .child(
-                                sans(div().truncate(), 12.)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child("Launcher data"),
-                            )
-                            .child(
-                                sans(div().truncate(), 10.)
-                                    .text_color(rgb(MUTED))
-                                    .child(notice.clone()),
-                            ),
-                    ),
-            );
-        }
-        for (index, issue) in self
-            .session
-            .report
-            .issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Block)
-            .chain(
-                self.session.report.issues.iter().filter(|issue| issue.severity == Severity::Warn),
-            )
-            .enumerate()
-        {
-            let (title, detail, actions) = self.blocked_row(issue, cx);
-            let block = issue.severity == Severity::Block;
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_4()
-                    .px_4()
-                    .py_3()
-                    .when(index != 0, |el| el.border_t_1().border_color(rgb(RULE)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .size(px(if block { 8. } else { 6. }))
-                                    .rounded_full()
-                                    .bg(rgb(if block { BLUE } else { MUTED })),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                sans(div().truncate(), 12.)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(TEXT))
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                mono(div().flex_shrink_0(), 9.)
-                                                    .text_color(rgb(if block {
-                                                        ACCENT
-                                                    } else {
-                                                        MUTED
-                                                    }))
-                                                    .child(if block {
-                                                        "Block".to_owned()
-                                                    } else {
-                                                        "Warn".to_owned()
-                                                    }),
-                                            ),
-                                    )
-                                    .child(
-                                        sans(div().truncate(), 10.)
-                                            .text_color(rgb(MUTED))
-                                            .child(detail),
-                                    ),
-                            ),
-                    )
-                    .child(div().flex().items_center().gap_1().flex_shrink_0().children(actions)),
-            );
+        let blocks = self.session.report.blocks();
+        let warns = self.session.report.warns() + self.session.load_notices.len();
+        let mut rows =
+            div().id("quickfix-rows").flex().flex_col().max_h(px(520.)).overflow_y_scroll();
+        for group in IssueGroup::ORDER {
+            if group == IssueGroup::LauncherData {
+                if self.session.load_notices.is_empty() {
+                    continue;
+                }
+                let expanded = self.issues_expanded.contains(group.key());
+                rows =
+                    rows.child(group_header(group, self.session.load_notices.len(), expanded, cx));
+                if expanded {
+                    for notice in &self.session.load_notices {
+                        rows = rows.child(notice_row(notice));
+                    }
+                }
+                continue;
+            }
+            let issues: Vec<_> = self
+                .session
+                .report
+                .issues
+                .iter()
+                .filter(|issue| IssueGroup::from_kind(&issue.kind) == group)
+                .collect();
+            if issues.is_empty() {
+                continue;
+            }
+            let expanded = self.issues_expanded.contains(group.key());
+            rows = rows.child(group_header(group, issues.len(), expanded, cx));
+            if expanded {
+                for issue in issues {
+                    let block = issue.severity == Severity::Block;
+                    let (title, detail, actions) = self.blocked_row(issue, cx);
+                    rows = rows.child(issue_row(title, detail, actions, block));
+                }
+            }
         }
         div()
             .id("quickfix-popover")
@@ -144,12 +141,42 @@ impl KnoxApp {
                         sans(div(), 13.)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child(format!("{} pre-launch checks", blocks + warns)),
+                            .child(format!("{} pre-launch issues", blocks + warns)),
                     )
                     .child(
-                        mono(div(), 9.)
-                            .text_color(rgb(ACCENT))
-                            .child(format!("{blocks} Block \u{00b7} {warns} Warn")),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                mono(div(), 9.)
+                                    .text_color(rgb(ACCENT))
+                                    .child(format!("{blocks} Block \u{00b7} {warns} Warn")),
+                            )
+                            .when(blocks + warns > 0, |el| {
+                                el.child(
+                                    div()
+                                        .id("resolve-all-issues")
+                                        .tag(|| "issues:resolve-all".to_string())
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Resolve all issues")
+                                        .interactive()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(4.))
+                                        .bg(rgb(BLUE))
+                                        .text_color(rgb(INK))
+                                        .hover(hover_dim)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.resolve_all_issues(cx);
+                                        }))
+                                        .child(
+                                            sans(div(), 10.)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child("Resolve all"),
+                                        ),
+                                )
+                            }),
                     ),
             )
             .child(rows)

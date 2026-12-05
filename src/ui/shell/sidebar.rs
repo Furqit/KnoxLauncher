@@ -174,6 +174,7 @@ impl KnoxApp {
                             match this.session.activate_profile(&id) {
                                 Ok(()) => {
                                     this.dismiss_menus(cx);
+                                    this.install_missing_profile_loader(cx);
                                     this.message("Profile loaded", cx);
                                 }
                                 Err(error) => this.fail("Could not load profile", &error, cx),

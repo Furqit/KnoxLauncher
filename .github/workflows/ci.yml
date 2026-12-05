@@ -48,6 +48,10 @@ jobs:
         run: cargo clippy --all-targets --locked --features steam,x11 -- -D warnings
       - name: Tests
         run: cargo test --locked --features steam,x11
+      - name: Check test support
+        run: cargo check --all-targets --locked --features test-support,steam,x11
+      - name: Audits
+        run: ./scripts/knox-audit.sh "$RUNNER_TEMP/knox-audit"
       - name: Release build
         run: cargo build --release --locked --features steam,x11 --bin knox-launcher --bin knox-steam
 

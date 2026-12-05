@@ -13,4 +13,4 @@ pub use core::{
 pub use model::{Install, InstallSource, LoaderKind, Platform, Target, TargetKind};
 #[cfg(feature = "steam")]
 pub use services::steam_client;
-pub use services::{steam_bridge, steamcmd, update, workshop};
+pub use services::{loader_install, steam_bridge, steamcmd, update, workshop};

@@ -2,13 +2,7 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_topbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let blocks = self
-            .session
-            .report
-            .issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Block)
-            .count();
+        let blocks = self.session.report.blocks();
         let subtitle = match self.screen {
             Screen::Setup => "First launch setup",
             Screen::Browse => "Steam Workshop",
@@ -111,13 +105,13 @@ impl KnoxApp {
 
         right = right.child(
             div()
-                .id("fix-checks")
+                .id("fix-issues")
                 .tag(|| "top:fix".to_string())
                 .role(gpui_kit::Role::Button)
                 .aria_label(if blocks > 0 {
-                    format!("Checks, {blocks} need attention")
+                    format!("Issues, {blocks} need attention")
                 } else {
-                    "Checks".to_owned()
+                    "Issues".to_owned()
                 })
                 .interactive()
                 .flex()
@@ -150,9 +144,9 @@ impl KnoxApp {
                     cx.notify();
                 }))
                 .child(sans(div(), 13.).child(if blocks > 0 {
-                    format!("Checks ({blocks})")
+                    format!("Issues ({blocks})")
                 } else {
-                    "Checks".to_owned()
+                    "Issues".to_owned()
                 })),
         );
 

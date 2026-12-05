@@ -265,7 +265,7 @@ impl KnoxApp {
             );
         }
 
-        for (queued_index, (id, title)) in self.download_queue.iter().enumerate() {
+        for (queued_index, (id, title, _)) in self.download_queue.iter().enumerate() {
             let size = size_of(id);
             panel = panel.child(
                 div()

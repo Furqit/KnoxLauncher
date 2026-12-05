@@ -28,7 +28,6 @@ steamworks = { version = "0.13.1", optional = true }
 embed-resource = "3"
 
 [dev-dependencies]
-insta = { version = "1", features = ["yaml"] }
 tempfile = "3"
 
 [features]

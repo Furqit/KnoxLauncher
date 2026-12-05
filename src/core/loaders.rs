@@ -6,6 +6,39 @@ use crate::launch::LoaderFiles;
 use crate::model::{Install, LoaderKind};
 
 const UNKNOWN_VERSION: &str = "unknown";
+#[must_use]
+pub fn is_loader_requirement(id: &str) -> bool {
+    matches!(
+        id.trim_start_matches('\\').to_ascii_lowercase().as_str(),
+        "zombiebuddy" | "avrix" | "leaf" | "leafloader"
+    )
+}
+
+pub const ZOMBIEBUDDY_WORKSHOP_ID: &str = "3619862853";
+pub const AVRIX_WORKSHOP_ID: &str = "3833849848";
+pub const LEAF_WORKSHOP_ID: &str = "3776625738";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoaderInstall {
+    pub kind: LoaderKind,
+    pub workshop_id: &'static str,
+}
+
+#[must_use]
+pub fn install_spec(kind: LoaderKind) -> Option<LoaderInstall> {
+    let workshop_id = match kind {
+        LoaderKind::Vanilla => return None,
+        LoaderKind::ZombieBuddy => ZOMBIEBUDDY_WORKSHOP_ID,
+        LoaderKind::Avrix => AVRIX_WORKSHOP_ID,
+        LoaderKind::Leaf => LEAF_WORKSHOP_ID,
+    };
+    Some(LoaderInstall { kind, workshop_id })
+}
+
+#[must_use]
+pub fn workshop_id(kind: LoaderKind) -> Option<&'static str> {
+    install_spec(kind).map(|spec| spec.workshop_id)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DetectedLoader {
@@ -247,4 +280,59 @@ pub fn files_for(kind: LoaderKind, detected: &[DetectedLoader]) -> LoaderFiles {
             ..LoaderFiles::default()
         },
     }
+}
+
+#[must_use]
+pub fn leaf_proxy(game_dir: &Path) -> Option<PathBuf> {
+    proxy_in(&game_dir.join(".leaf/lib"))
+}
+
+fn downloaded_loader_jars(kind: LoaderKind, source: &Path) -> Vec<PathBuf> {
+    let matches = |path: &Path| -> bool {
+        let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        let is_jar = path.extension() == Some(OsStr::new("jar"));
+        match kind {
+            LoaderKind::ZombieBuddy => name == "ZombieBuddy.jar",
+            LoaderKind::Avrix => is_jar && name.starts_with("Avrix-Loader"),
+            LoaderKind::Leaf | LoaderKind::Vanilla => false,
+        }
+    };
+    let mut jars: Vec<PathBuf> = walkdir::WalkDir::new(source)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .map(|entry| entry.into_path())
+        .filter(|path| path.is_file() && matches(path))
+        .collect();
+    jars.sort();
+    jars.dedup();
+    jars
+}
+
+pub fn install_downloaded_files(
+    install: &Install,
+    kind: LoaderKind,
+    source: &Path,
+) -> std::io::Result<Vec<PathBuf>> {
+    if matches!(kind, LoaderKind::Vanilla | LoaderKind::Leaf) {
+        return Ok(Vec::new());
+    }
+    if detect(install).iter().any(|found| found.kind == kind) {
+        return Ok(Vec::new());
+    }
+    let mut written = Vec::new();
+    for from in downloaded_loader_jars(kind, source) {
+        let Some(name) = from.file_name() else {
+            continue;
+        };
+        let destination = match kind {
+            LoaderKind::ZombieBuddy => install.game_dir.join("ZombieBuddy.jar"),
+            LoaderKind::Avrix => install.game_dir.join(name),
+            LoaderKind::Leaf | LoaderKind::Vanilla => continue,
+        };
+        let bytes = std::fs::read(&from)?;
+        crate::store::atomic_write(&destination, &bytes)?;
+        written.push(destination);
+    }
+    Ok(written)
 }

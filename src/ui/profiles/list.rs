@@ -226,7 +226,10 @@ impl KnoxApp {
                                 .hover(hover_surface)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     match this.session.activate_profile(&activate_id) {
-                                        Ok(()) => this.message("Profile loaded", cx),
+                                        Ok(()) => {
+                                            this.install_missing_profile_loader(cx);
+                                            this.message("Profile loaded", cx);
+                                        }
                                         Err(error) => {
                                             this.fail("Could not load profile", &error, cx)
                                         }
@@ -314,6 +317,7 @@ impl KnoxApp {
                     match this.session.activate_profile(&activate_id) {
                         Ok(()) => {
                             this.profile_actions = None;
+                            this.install_missing_profile_loader(cx);
                             this.message("Profile loaded", cx);
                         }
                         Err(error) => this.fail("Could not load profile", &error, cx),
@@ -421,14 +425,7 @@ impl KnoxApp {
         } else if self.detected_loaders.iter().any(|found| found.kind == loader) {
             self.message(format!("Profile loader set to {}", loader_label(loader)), cx);
         } else {
-            self.quickfix_open = true;
-            self.message(
-                format!(
-                    "{} loader is not installed. Install it from Checks.",
-                    loader_label(loader)
-                ),
-                cx,
-            );
+            self.install_loader(loader, cx);
         }
         cx.notify();
     }

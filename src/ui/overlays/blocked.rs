@@ -1,4 +1,5 @@
 use super::super::*;
+use super::issue_groups::IssueGroup;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_blocked_dialog(
@@ -6,10 +7,56 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let mut current = Vec::new();
-        for issue in &self.session.report.issues {
-            if issue.severity == Severity::Block {
-                let (title, detail, actions) = self.blocked_row(issue, cx);
-                current.push((title, detail, actions));
+        for group in IssueGroup::ORDER.into_iter().filter(|group| group.block()) {
+            let issues: Vec<_> = self
+                .session
+                .report
+                .issues
+                .iter()
+                .filter(|issue| {
+                    issue.severity == Severity::Block && IssueGroup::from_kind(&issue.kind) == group
+                })
+                .collect();
+            if issues.is_empty() {
+                continue;
+            }
+            let key = group.key();
+            let expanded = self.issues_expanded.contains(key);
+            let toggle = action_button(
+                format!("group-{key}"),
+                if expanded { "Hide" } else { "Show" },
+                if expanded { "expand_more" } else { "chevron_right" },
+                false,
+                cx.listener(move |this, _, _, cx| {
+                    if !this.issues_expanded.remove(key) {
+                        this.issues_expanded.insert(key.to_owned());
+                    }
+                    cx.notify();
+                }),
+            )
+            .into_any_element();
+            let resolve = action_button(
+                format!("resolve-{key}"),
+                "Resolve",
+                "build",
+                true,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.resolve_issue_group(group, cx);
+                }),
+            )
+            .into_any_element();
+            let mut actions = Vec::new();
+            if group.resolvable() {
+                actions.push(resolve);
+            }
+            actions.push(toggle);
+            current.push((group.title().to_owned(), format!("{} Block", issues.len()), actions));
+            if expanded {
+                for issue in issues {
+                    let (title, detail, actions) = self.blocked_row(issue, cx);
+                    current.push((title, detail, actions));
+                }
             }
         }
         let token = self.blocked_fade_seq.wrapping_add(1);
@@ -57,7 +104,7 @@ impl KnoxApp {
             .session
             .active_profile()
             .map_or_else(|| "Current set".to_owned(), |profile| profile.name.clone());
-        let live = self.blocked_rows.iter().filter(|row| row.resolved.is_none()).count();
+        let live = self.session.report.blocks();
         let mut rows = div()
             .w_full()
             .flex()
@@ -225,7 +272,7 @@ impl KnoxApp {
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(rgb(TEXT))
                                                     .child(format!(
-                                                        "Launch blocked: {} check{} need attention",
+                                                        "Launch blocked: {} issue{} need attention",
                                                         live,
                                                         if live == 1 { "" } else { "s" }
                                                     )),

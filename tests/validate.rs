@@ -192,3 +192,61 @@ fn validate_should_allow_the_loader_once_its_files_are_present() {
     assert!(report.can_launch());
     assert!(report.issues.is_empty());
 }
+
+#[test]
+fn validate_ignores_loader_requirements() {
+    let mut primary = installed("Primary", LoaderKind::ZombieBuddy);
+    primary.requires.push("ZombieBuddy".to_owned());
+
+    let report = validate(
+        &list(&["Primary"]),
+        &[primary],
+        LoaderKind::ZombieBuddy,
+        &[LoaderKind::ZombieBuddy],
+    );
+
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|issue| matches!(&issue.kind, IssueKind::MissingRequirement { .. }))
+    );
+}
+
+#[test]
+fn validate_resolves_workshop_requirements_to_installed_mods() {
+    let mut primary = installed("Primary", LoaderKind::Vanilla);
+    primary.requires.push("3619862853".to_owned());
+    let mut dependency = installed("Dependency", LoaderKind::Vanilla);
+    dependency.workshop_id = Some(3_619_862_853);
+
+    let report = validate(&list(&["Primary"]), &[primary, dependency], LoaderKind::Vanilla, &[]);
+
+    assert!(report.issues.iter().any(|issue| matches!(
+        &issue.kind,
+        IssueKind::MissingRequirement { requirement, installed: true, .. }
+            if requirement == "Dependency"
+    )));
+}
+
+#[test]
+fn validate_accepts_an_enabled_workshop_requirement() {
+    let mut primary = installed("Primary", LoaderKind::Vanilla);
+    primary.requires.push("3619862853".to_owned());
+    let mut dependency = installed("Dependency", LoaderKind::Vanilla);
+    dependency.workshop_id = Some(3_619_862_853);
+
+    let report = validate(
+        &list(&["Primary", "Dependency"]),
+        &[primary, dependency],
+        LoaderKind::Vanilla,
+        &[],
+    );
+
+    assert!(
+        !report
+            .issues
+            .iter()
+            .any(|issue| matches!(&issue.kind, IssueKind::MissingRequirement { .. }))
+    );
+}

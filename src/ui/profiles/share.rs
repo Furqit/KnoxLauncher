@@ -95,8 +95,10 @@ impl KnoxApp {
                 if let Err(error) = self.session.activate_profile(&id) {
                     self.fail("Could not activate the imported profile", &error, cx);
                 } else if queued > 0 {
+                    self.install_missing_profile_loader(cx);
                     self.message(format!("Imported {name}; downloading {queued} mod(s)"), cx);
                 } else {
+                    self.install_missing_profile_loader(cx);
                     self.message(format!("Imported {name}"), cx);
                 }
             }

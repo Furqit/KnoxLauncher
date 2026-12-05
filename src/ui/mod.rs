@@ -270,10 +270,17 @@ pub(super) struct ProfileShare {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DownloadPurpose {
+    Mod,
+    Loader(LoaderKind),
+}
+
 pub struct DownloadUi {
     seq: u64,
     id: String,
     title: String,
+    purpose: DownloadPurpose,
     stage: Option<String>,
     done: u64,
     total: u64,
@@ -340,9 +347,9 @@ pub struct KnoxApp {
     blocked_dialog: bool,
     blocked_rows: Vec<BlockedRow>,
     blocked_fade_seq: u64,
+    issues_expanded: std::collections::HashSet<String>,
     download: Option<DownloadUi>,
-    download_open: bool,
-    download_queue: Vec<(String, String)>,
+    download_queue: Vec<(String, String, DownloadPurpose)>,
     download_done: Vec<(String, String, bool)>,
     download_seq: u64,
     downloads_open: bool,
@@ -414,6 +421,12 @@ pub struct KnoxApp {
     mod_recent: std::collections::HashMap<String, u64>,
     mod_tags: std::collections::HashMap<String, Vec<String>>,
     mod_covers: std::collections::HashMap<String, PathBuf>,
+    mod_creators: std::collections::HashMap<String, String>,
+    mod_workshop_details: std::collections::HashMap<String, workshop::WorkshopItem>,
+    mod_matched: std::collections::HashMap<String, u64>,
+    mod_images: std::collections::HashMap<String, PathBuf>,
+    mod_matches_loaded: bool,
+    mod_matches_checked: bool,
     mod_updates: std::collections::HashSet<String>,
     mod_subscribers: std::collections::HashMap<String, u64>,
     mod_updates_checked: bool,

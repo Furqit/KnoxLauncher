@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::activefile::{self, ActiveList};
@@ -377,6 +377,13 @@ impl Session {
 
     pub fn enable_requirements(&mut self) -> Result<usize, AppError> {
         let installed: HashSet<&str> = self.mods.iter().map(|item| item.id.as_str()).collect();
+        let by_workshop: HashMap<String, &str> = self
+            .mods
+            .iter()
+            .filter_map(|item| {
+                item.workshop_id.map(|workshop| (workshop.to_string(), item.id.as_str()))
+            })
+            .collect();
         let mut mods = self.list.as_ref().ok_or(AppError::NoTarget)?.mods.clone();
         let mut added = 0;
         for item in &self.mods {
@@ -384,13 +391,21 @@ impl Session {
                 continue;
             };
             for requirement in &item.requires {
-                if !installed.contains(requirement.as_str())
-                    || mods.iter().any(|id| id == requirement)
-                {
+                if loaders::is_loader_requirement(requirement) {
+                    continue;
+                }
+                let resolved = if installed.contains(requirement.as_str()) {
+                    requirement.as_str()
+                } else if let Some(id) = by_workshop.get(requirement) {
+                    *id
+                } else {
+                    continue;
+                };
+                if mods.iter().any(|id| id == resolved) {
                     continue;
                 }
                 let position = mods.iter().position(|id| id == &item.id).unwrap_or(position);
-                mods.insert(position, requirement.clone());
+                mods.insert(position, resolved.to_owned());
                 added += 1;
             }
         }
@@ -398,6 +413,58 @@ impl Session {
             self.write_enabled(mods)?;
         }
         Ok(added)
+    }
+
+    pub fn sort_load_order(&mut self) -> Result<usize, AppError> {
+        let mut mods = self.list.as_ref().ok_or(AppError::NoTarget)?.mods.clone();
+        let original = mods.clone();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); mods.len()];
+        let mut indegree = vec![0usize; mods.len()];
+        for position in 0..mods.len() {
+            let Some(item) = self.mods.iter().find(|item| item.id == mods[position]) else {
+                continue;
+            };
+            for target in &item.load_after {
+                if let Some(target_position) = mods.iter().position(|id| id == target)
+                    && target_position != position
+                    && !edges[target_position].contains(&position)
+                {
+                    edges[target_position].push(position);
+                    indegree[position] += 1;
+                }
+            }
+            for target in &item.load_before {
+                if let Some(target_position) = mods.iter().position(|id| id == target)
+                    && target_position != position
+                    && !edges[position].contains(&target_position)
+                {
+                    edges[position].push(target_position);
+                    indegree[target_position] += 1;
+                }
+            }
+        }
+        let mut ready: Vec<usize> =
+            (0..mods.len()).filter(|position| indegree[*position] == 0).collect();
+        ready.sort_unstable();
+        let mut order = Vec::with_capacity(mods.len());
+        while let Some(position) = ready.first().copied() {
+            ready.remove(0);
+            order.push(mods[position].clone());
+            for next in &edges[position] {
+                indegree[*next] -= 1;
+                if indegree[*next] == 0 {
+                    let index = ready.binary_search(next).unwrap_or_else(|index| index);
+                    ready.insert(index, *next);
+                }
+            }
+        }
+        if order.len() != mods.len() || order == original {
+            return Ok(0);
+        }
+        let moved = order.iter().zip(&original).filter(|(left, right)| left != right).count();
+        mods = order;
+        self.write_enabled(mods)?;
+        Ok(moved)
     }
 
     #[must_use]

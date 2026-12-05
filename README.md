@@ -20,7 +20,7 @@
 - Keeps named profiles with their own mod list, loader and load order.
 - Edits `options.ini` and per-mod `ModOptions.ini` entries.
 - Checks the active set before launch and explains what blocks it.
-- Launches under Vanilla, ZombieBuddy, Avrix or Leaf.
+- Launches under Vanilla, ZombieBuddy or Leaf.
 
 ## Install
 

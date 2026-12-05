@@ -1,14 +1,97 @@
 use super::*;
 
-type DownloadOutcome = Result<(PathBuf, Vec<String>), String>;
+struct DownloadResult {
+    path: PathBuf,
+    required: Vec<String>,
+    notice: Option<String>,
+}
+
+type DownloadOutcome = Result<DownloadResult, String>;
 type DownloadSlot = Arc<Mutex<Option<DownloadOutcome>>>;
 
 pub(in crate::ui) fn steam_cancel_path(seq: u64) -> PathBuf {
     std::env::temp_dir().join(format!("knox-steam-cancel-{}-{seq}", std::process::id()))
 }
 
+fn download_workshop(
+    command: &Path,
+    id: &str,
+    mods_root: Option<&Path>,
+    progress: &Arc<Mutex<(u64, u64)>>,
+    cancel: &Arc<AtomicBool>,
+    paused: &Arc<AtomicBool>,
+    requirements: bool,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let mods_root = mods_root.ok_or_else(|| "No Project Zomboid cache folder".to_owned())?;
+    let state = progress.clone();
+    steamcmd::download_item_with(
+        command,
+        id,
+        mods_root,
+        |done, total| {
+            if let Ok(mut current) = state.lock() {
+                *current = (done, total);
+            }
+        },
+        cancel,
+        paused,
+        true,
+    )
+    .map(|path| {
+        let required = if requirements {
+            workshop::required_items(id).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        (path, required)
+    })
+    .map_err(|error| error.to_string())
+}
+
 impl KnoxApp {
     pub(super) fn start_download(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        self.start_download_with(id, title, DownloadPurpose::Mod, cx);
+    }
+
+    pub(super) fn install_loader(&mut self, kind: LoaderKind, cx: &mut Context<Self>) {
+        let Some(spec) = crate::loaders::install_spec(kind) else {
+            return;
+        };
+        if self.session.install.is_none() {
+            return;
+        }
+        if self.detected_loaders.iter().any(|found| found.kind == kind) {
+            self.message(format!("{} loader is already installed", loader_label(kind)), cx);
+            return;
+        }
+        let title = format!("{} loader", loader_label(kind));
+        self.start_download_with(
+            spec.workshop_id.to_owned(),
+            title,
+            DownloadPurpose::Loader(kind),
+            cx,
+        );
+    }
+
+    pub(super) fn install_missing_profile_loader(&mut self, cx: &mut Context<Self>) {
+        let Some(loader) = self.session.active_profile().map(|profile| profile.loader) else {
+            return;
+        };
+        if loader == LoaderKind::Vanilla
+            || self.detected_loaders.iter().any(|found| found.kind == loader)
+        {
+            return;
+        }
+        self.install_loader(loader, cx);
+    }
+
+    fn start_download_with(
+        &mut self,
+        id: String,
+        title: String,
+        purpose: DownloadPurpose,
+        cx: &mut Context<Self>,
+    ) {
         if !id.bytes().all(|value| value.is_ascii_digit()) {
             self.show_toast(ToastKind::Error, "Invalid Workshop item id", cx);
             return;
@@ -17,11 +100,12 @@ impl KnoxApp {
             self.warn("Close Project Zomboid before installing or updating mods", cx);
             return;
         }
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|download| download.id == id && download.error.is_none())
-            || self.download_queue.iter().any(|(queued, _)| queued == &id)
+        if self.download.as_ref().is_some_and(|download| {
+            download.id == id && download.purpose == purpose && download.error.is_none()
+        }) || self
+            .download_queue
+            .iter()
+            .any(|(queued, _, queued_purpose)| queued == &id && *queued_purpose == purpose)
         {
             return;
         }
@@ -30,18 +114,39 @@ impl KnoxApp {
         if let Some(active) = self.download.as_ref()
             && active.error.is_none()
         {
-            self.download_queue.push((id, title));
+            self.download_queue.push((id, title, purpose));
             self.message(format!("Queued behind {}", active.title), cx);
             return;
         }
         let steam_ready = self.steam_install_ready();
-        if steam_ready && !crate::steam_bridge::running() {
+        let use_steam = steam_ready && crate::steam_bridge::running();
+        let steamcmd_ready = steamcmd::detect(&self.session.settings).is_some();
+        let loader = match purpose {
+            DownloadPurpose::Mod => None,
+            DownloadPurpose::Loader(kind) => Some(kind),
+        };
+        let direct_leaf = loader == Some(LoaderKind::Leaf) && !use_steam && !steamcmd_ready;
+        if purpose == DownloadPurpose::Mod && steam_ready && !use_steam {
             self.warn("Steam is not running. Launch Steam to download Workshop mods.", cx);
             return;
         }
+        if let Some(kind) = loader.filter(|kind| *kind != LoaderKind::Leaf)
+            && !use_steam
+            && !steamcmd_ready
+        {
+            self.warn(
+                format!(
+                    "Steam or SteamCMD is required to install the {} loader.",
+                    loader_label(kind)
+                ),
+                cx,
+            );
+            return;
+        }
         let settings = self.session.settings.clone();
-        let mods_root = self.session.install.as_ref().map(|install| install.cache_dir.join("mods"));
-        let steam_lib = self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
+        let install = self.session.install.clone();
+        let mods_root = install.as_ref().map(|install| install.cache_dir.join("mods"));
+        let steam_lib = install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
         let progress = Arc::new(Mutex::new((0u64, 0u64)));
         let stage = Arc::new(Mutex::new(None::<String>));
         let finished = Arc::new(AtomicBool::new(false));
@@ -56,6 +161,7 @@ impl KnoxApp {
             seq,
             id: id.clone(),
             title,
+            purpose,
             stage: None,
             done: 0,
             total: 0,
@@ -65,10 +171,9 @@ impl KnoxApp {
             cancel: cancel.clone(),
             paused: paused.clone(),
             paused_ui: false,
-            pausable: !steam_ready && !cfg!(windows),
+            pausable: !use_steam && !direct_leaf && !cfg!(windows),
             error: None,
         });
-        self.download_open = false;
         self.downloads_open = true;
         cx.notify();
 
@@ -82,7 +187,37 @@ impl KnoxApp {
             cx.background_executor()
                 .spawn(async move {
                     let outcome = (|| {
-                        if steam_ready {
+                        let progress = |done: u64, total: u64| {
+                            if let Ok(mut state) = worker_progress.lock() {
+                                *state = (done, total);
+                            }
+                        };
+                        let label = |text: &str| {
+                            if let Ok(mut state) = worker_stage.lock() {
+                                *state = Some(text.to_owned());
+                            }
+                        };
+                        if direct_leaf {
+                            let install = install
+                                .as_ref()
+                                .ok_or_else(|| "No Project Zomboid install".to_owned())?;
+                            label("Fetching the Leaf proxy");
+                            crate::loader_install::install_leaf_proxy(
+                                &install.game_dir,
+                                progress,
+                                &worker_cancel,
+                            )
+                            .map_err(|error| error.to_string())?;
+                            return Ok(DownloadResult {
+                                path: install.game_dir.join(".leaf/lib"),
+                                required: Vec::new(),
+                                notice: Some(
+                                    "Leaf proxy downloaded from GitHub. The Workshop loader mod is missing because Steam and SteamCMD are unavailable."
+                                        .to_owned(),
+                                ),
+                            });
+                        }
+                        let (path, required) = if use_steam {
                             let steam_progress = worker_progress.clone();
                             match crate::steam_bridge::install(
                                 &id,
@@ -95,56 +230,105 @@ impl KnoxApp {
                                     }
                                 },
                             ) {
-                                Ok(path) => {
-                                    return Ok((
-                                        path,
-                                        workshop::required_items(&id).unwrap_or_default(),
-                                    ));
-                                }
+                                Ok(path) => (
+                                    path,
+                                    if loader.is_some() {
+                                        Vec::new()
+                                    } else {
+                                        workshop::required_items(&id).unwrap_or_default()
+                                    },
+                                ),
                                 Err(error) if worker_cancel.load(Ordering::SeqCst) => {
                                     return Err(error);
                                 }
-                                Err(_) => {}
-                            }
-                        }
-                        let command = steamcmd::detect(&settings)
-                            .or_else(|| {
-                                let install_progress = worker_progress.clone();
-                                let install_stage = worker_stage.clone();
-                                let mut report = |state: steamcmd::InstallProgress| {
-                                    if let Ok(mut current) = install_progress.lock() {
-                                        *current = (state.done, state.total);
-                                    }
-                                    if let Ok(mut current) = install_stage.lock() {
-                                        *current = Some(state.label().to_owned());
-                                    }
-                                };
-                                steamcmd::install_with_progress(&mut report).ok()
-                            })
-                            .ok_or_else(|| "SteamCMD is not available".to_owned())?;
-                        if let Ok(mut current) = worker_stage.lock() {
-                            *current = None;
-                        }
-                        if let Ok(mut current) = worker_progress.lock() {
-                            *current = (0, 0);
-                        }
-                        let mods_root = mods_root
-                            .ok_or_else(|| "No Project Zomboid cache folder".to_owned())?;
-                        steamcmd::download_item_with(
-                            &command,
-                            &id,
-                            &mods_root,
-                            |done, total| {
-                                if let Ok(mut state) = worker_progress.lock() {
-                                    *state = (done, total);
+                                Err(_) => {
+                                    let command = steamcmd::detect(&settings)
+                                        .ok_or_else(|| "SteamCMD is not available".to_owned())?;
+                                    download_workshop(
+                                        &command,
+                                        &id,
+                                        mods_root.as_deref(),
+                                        &worker_progress,
+                                        &worker_cancel,
+                                        &worker_paused,
+                                        loader.is_none(),
+                                    )?
                                 }
-                            },
-                            &worker_cancel,
-                            &worker_paused,
-                            true,
-                        )
-                        .map(|path| (path, workshop::required_items(&id).unwrap_or_default()))
-                        .map_err(|error| error.to_string())
+                            }
+                        } else {
+                            let command = steamcmd::detect(&settings)
+                                .or_else(|| {
+                                    let install_progress = worker_progress.clone();
+                                    let install_stage = worker_stage.clone();
+                                    let mut report = |state: steamcmd::InstallProgress| {
+                                        if let Ok(mut current) = install_progress.lock() {
+                                            *current = (state.done, state.total);
+                                        }
+                                        if let Ok(mut current) = install_stage.lock() {
+                                            *current = Some(state.label().to_owned());
+                                        }
+                                    };
+                                    steamcmd::install_with_progress(&mut report).ok()
+                                })
+                                .ok_or_else(|| "SteamCMD is not available".to_owned())?;
+                            if let Ok(mut current) = worker_stage.lock() {
+                                *current = None;
+                            }
+                            if let Ok(mut current) = worker_progress.lock() {
+                                *current = (0, 0);
+                            }
+                            download_workshop(
+                                &command,
+                                &id,
+                                mods_root.as_deref(),
+                                &worker_progress,
+                                &worker_cancel,
+                                &worker_paused,
+                                loader.is_none(),
+                            )?
+                        };
+                        if let Some(kind) = loader {
+                            let install = install
+                                .as_ref()
+                                .ok_or_else(|| "No Project Zomboid install".to_owned())?;
+                            if kind != LoaderKind::Leaf {
+                                label(&format!("Installing {} loader files", loader_label(kind)));
+                                if let Ok(mut state) = worker_progress.lock() {
+                                    *state = (0, 0);
+                                }
+                                crate::loaders::install_downloaded_files(install, kind, &path)
+                                    .map_err(|error| {
+                                        format!(
+                                            "Could not install {} loader files: {error}",
+                                            loader_label(kind)
+                                        )
+                                    })?;
+                            }
+                            if kind == LoaderKind::Leaf {
+                                label("Fetching the Leaf proxy");
+                                crate::loader_install::install_leaf_proxy(
+                                    &install.game_dir,
+                                    progress,
+                                    &worker_cancel,
+                                )
+                                .map_err(|error| error.to_string())?;
+                            }
+                            if !crate::loaders::detect(install)
+                                .iter()
+                                .any(|found| found.kind == kind)
+                            {
+                                return Err(format!(
+                                    "The {} loader files were downloaded but not detected.",
+                                    loader_label(kind)
+                                ));
+                            }
+                            let notice = (kind == LoaderKind::Leaf).then(|| {
+                                "Leaf proxy fetched from GitHub; the Workshop loader mod was downloaded through Steam."
+                                    .to_owned()
+                            });
+                            return Ok(DownloadResult { path, required, notice });
+                        }
+                        Ok(DownloadResult { path, required, notice: None })
                     })();
                     let _ = std::fs::remove_file(&cancel_path);
                     if let Ok(mut slot) = worker_slot.lock() {
@@ -280,6 +464,9 @@ impl KnoxApp {
                 return false;
             }
             self.refresh_detection();
+            if !self.detected_loaders.iter().any(|found| found.kind == needed) {
+                self.install_loader(needed, cx);
+            }
             return true;
         };
         if let Err(error) = self.session.set_profile_loader(&profile_id, needed) {
@@ -296,19 +483,12 @@ impl KnoxApp {
         if detected {
             self.message(format!("Profile switched to the {} loader", loader_label(needed)), cx);
         } else {
-            self.quickfix_open = true;
-            self.message(
-                format!(
-                    "Profile switched to {}. Install the loader from Checks or let its required items install it.",
-                    loader_label(needed)
-                ),
-                cx,
-            );
+            self.install_loader(needed, cx);
         }
         true
     }
 
-    pub(super) fn complete_download(
+    fn complete_download(
         &mut self,
         seq: u64,
         outcome: Option<DownloadOutcome>,
@@ -325,21 +505,53 @@ impl KnoxApp {
         let mut title =
             self.download.as_ref().map_or_else(String::new, |download| download.title.clone());
         let id = self.download.as_ref().map_or_else(String::new, |download| download.id.clone());
+        let purpose =
+            self.download.as_ref().map_or(DownloadPurpose::Mod, |download| download.purpose);
         let mut ids = Vec::new();
         let mut dependencies = Vec::new();
         let ok = match outcome {
-            Ok((path, required)) => {
+            Ok(result) => {
                 self.session.settings.steamcmd = steamcmd::detect(&self.session.settings);
                 let _ = self.session.settings.save();
-                match self.session.reload() {
-                    Ok(()) => {
-                        ids = this_installed(self, &path, &id, cx);
-                        self.refresh_session_caches();
-                        dependencies = required;
+                match purpose {
+                    DownloadPurpose::Mod => {
+                        match self.session.reload() {
+                            Ok(()) => {
+                                ids = this_installed(self, &result.path, &id, cx);
+                                self.refresh_session_caches();
+                                dependencies = result.required;
+                            }
+                            Err(error) => self.fail("Refresh failed", &error, cx),
+                        }
+                        true
                     }
-                    Err(error) => self.fail("Refresh failed", &error, cx),
+                    DownloadPurpose::Loader(kind) => {
+                        self.session.refresh_loaders();
+                        if self.session.target.is_some()
+                            && let Err(error) = self.session.reload()
+                        {
+                            self.fail("Refresh failed", &error, cx);
+                        }
+                        self.refresh_detection();
+                        if let Some(notice) = result.notice {
+                            self.warn(notice, cx);
+                        }
+                        if self.detected_loaders.iter().any(|found| found.kind == kind) {
+                            self.message(format!("{} loader installed", loader_label(kind)), cx);
+                            true
+                        } else {
+                            self.show_toast(
+                                ToastKind::Error,
+                                format!(
+                                    "{} loader files were downloaded but are still not detected.",
+                                    loader_label(kind)
+                                ),
+                                cx,
+                            );
+                            false
+                        }
+                    }
                 }
-                true
             }
             Err(error) => {
                 if cancelled && error.to_ascii_lowercase().contains("cancelled") {
@@ -358,7 +570,7 @@ impl KnoxApp {
         if self.download_done.len() > 5 {
             self.download_done.remove(0);
         }
-        if ok && self.finish_installed(&ids, cx) {
+        if ok && purpose == DownloadPurpose::Mod && self.finish_installed(&ids, cx) {
             if let Err(error) = self.session.enable_requirements() {
                 self.fail("Could not enable requirements", &error, cx);
             }
@@ -369,423 +581,28 @@ impl KnoxApp {
                 let installed = self.session.mods.iter().any(|item| {
                     item.workshop_id.is_some_and(|workshop| workshop.to_string() == dependency)
                 });
-                if installed || self.download_queue.iter().any(|(queued, _)| queued == &dependency)
+                if installed
+                    || self.download_queue.iter().any(|(queued, _, _)| queued == &dependency)
                 {
                     continue;
                 }
-                self.download_queue
-                    .push((dependency.clone(), format!("Required item {dependency}")));
+                self.download_queue.push((
+                    dependency.clone(),
+                    format!("Required item {dependency}"),
+                    DownloadPurpose::Mod,
+                ));
             }
         }
         self.start_queued_download(cx);
     }
 
     fn start_queued_download(&mut self, cx: &mut Context<Self>) {
-        if let Some((next_id, next_title)) = self.download_queue.first().cloned() {
+        if self.download.as_ref().is_some_and(|download| download.error.is_none()) {
+            return;
+        }
+        if let Some((next_id, next_title, next_purpose)) = self.download_queue.first().cloned() {
             self.download_queue.remove(0);
-            self.start_download(next_id, next_title, cx);
-        } else {
-            self.download_open = false;
+            self.start_download_with(next_id, next_title, next_purpose, cx);
         }
-    }
-
-    pub(super) fn render_download_dialog(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let download = self.download.as_ref().expect("download");
-        let pct = percent(download.done, download.total);
-        let found = self.browse_items.iter().find(|item| item.id == download.id).cloned();
-        let preview = if self.browse_previews.contains(&download.id) {
-            workshop::preview_path(&download.id)
-        } else {
-            None
-        };
-        let error = download.error.clone();
-        let stage = download.stage.clone();
-        let cancel_flag = download.cancel.clone();
-        let cancel_path = steam_cancel_path(download.seq);
-        let paused_ui = download.paused_ui;
-        let remaining = if download.speed > 1.0 && download.total > download.done {
-            let seconds = ((download.total - download.done) as f64 / download.speed) as u64;
-            if seconds < 60 {
-                format!("~{seconds}s remaining")
-            } else {
-                format!("~{}m remaining", seconds / 60)
-            }
-        } else {
-            String::new()
-        };
-
-        let mut cover = div().relative().w_full().h(px(176.)).overflow_hidden().bg(rgb(CARD_2));
-        if let Some(preview) = preview {
-            cover = cover.child(
-                img(preview).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover),
-            );
-        } else {
-            let initials: String = download
-                .title
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .take(2)
-                .collect::<String>()
-                .to_uppercase();
-            cover = cover.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(condensed(div(), 64.).text_color(rgba(0x78162466)).child(initials)),
-            );
-        }
-        cover = cover
-            .child(div().absolute().bottom_0().left_0().right_0().h(px(80.)).bg(rgba(0x14161ae6)))
-            .child(
-                div()
-                    .absolute()
-                    .left_4()
-                    .right_4()
-                    .bottom_3()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                mono(div(), 9.)
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(BADGE_LOADER_BG))
-                                    .text_color(rgb(BADGE_LOADER_FG))
-                                    .child(loader_label(self.session.loader)),
-                            )
-                            .child(
-                                mono(div(), 9.)
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgba(0x060709e6))
-                                    .text_color(rgb(TEXT))
-                                    .child(format!("ID {}", download.id)),
-                            ),
-                    )
-                    .when(found.is_some(), |el| {
-                        el.child(
-                            mono(div(), 9.)
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.))
-                                .bg(rgba(0x060709e6))
-                                .text_color(rgb(TEXT))
-                                .child(format!(
-                                    "{} subscribers",
-                                    compact(found.as_ref().map_or(0, |item| item.subscriptions))
-                                )),
-                        )
-                    }),
-            )
-            .child(div().absolute().top_4().right_4().child(close_button(
-                "download-close",
-                cx.listener(|this, _, _, cx| {
-                    this.download_open = false;
-                    cx.notify();
-                }),
-            )));
-
-        let byline = found.as_ref().map(|item| {
-            let build = item
-                .tags
-                .iter()
-                .filter(|tag| tag.starts_with("Build"))
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ");
-            let days = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs())
-                .saturating_sub(item.time_updated)
-                / 86_400;
-            let updated = if days == 0 {
-                "today".to_owned()
-            } else if days == 1 {
-                "yesterday".to_owned()
-            } else {
-                format!("{days} days ago")
-            };
-            format!(
-                "Creator ID {} \u{00b7} Updated {updated}{}",
-                item.creator,
-                if build.is_empty() { String::new() } else { format!(" \u{00b7} {build}") }
-            )
-        });
-
-        let required = found.as_ref().and_then(|item| {
-            self.session
-                .mods
-                .iter()
-                .find(|entry| entry.workshop_id.is_some_and(|id| id.to_string() == item.id))
-                .map(|entry| entry.requires.clone())
-        });
-
-        let mut body = div()
-            .id("download-body")
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .flex_col()
-            .gap_4()
-            .overflow_y_scroll()
-            .px_6()
-            .py_5()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        sans(div().truncate(), 22.)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
-                            .child(download.title.clone()),
-                    )
-                    .when(byline.is_some(), |el| {
-                        el.child(
-                            mono(div(), 10.)
-                                .text_color(rgb(MUTED))
-                                .child(byline.clone().unwrap_or_default()),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(4.))
-                    .bg(rgb(SIDEBAR))
-                    .border_1()
-                    .border_color(rgba(0x781624aa))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(div(), 16.).text_color(rgb(ACCENT)).child(
-                                        if error.is_some() { "error" } else { "downloading" },
-                                    ))
-                                    .child(
-                                        sans(div(), 13.)
-                                            .text_color(rgb(if error.is_some() {
-                                                RUST
-                                            } else {
-                                                TEXT
-                                            }))
-                                            .child(error.clone().or(stage).unwrap_or_else(|| {
-                                                if paused_ui {
-                                                    "Paused".to_owned()
-                                                } else {
-                                                    "Downloading mod files...".to_owned()
-                                                }
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                mono(div(), 12.)
-                                    .text_color(rgb(ACCENT))
-                                    .child(format!("{pct:.0}%")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(8.))
-                            .w_full()
-                            .rounded_full()
-                            .bg(rgb(HOVER))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(gpui_kit::relative(pct as f32 / 100.0))
-                                    .relative()
-                                    .overflow_hidden()
-                                    .rounded_full()
-                                    .bg(rgb(if error.is_some() {
-                                        RUST
-                                    } else if paused_ui {
-                                        ACCENT
-                                    } else {
-                                        BLUE
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(mono(div(), 10.).text_color(rgb(MUTED)).child(format!(
-                                "{} / {}",
-                                size_text(download.done),
-                                if download.total > 0 {
-                                    size_text(download.total)
-                                } else {
-                                    "--".to_owned()
-                                }
-                            )))
-                            .child(mono(div(), 10.).text_color(rgb(MUTED)).child(
-                                if download.speed > 1.0 {
-                                    format!("{}/s {}", size_text(download.speed as u64), remaining)
-                                } else {
-                                    "starting".to_owned()
-                                },
-                            )),
-                    ),
-            )
-            .when(found.is_some(), |el| {
-                el.child(
-                    sans(div(), 12.).text_color(rgb(MUTED)).child(
-                        found.as_ref().map(|item| item.description.clone()).unwrap_or_default(),
-                    ),
-                )
-            });
-
-        if let Some(requires) = required.filter(|list| !list.is_empty()) {
-            let mut list = div()
-                .w_full()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(RULE))
-                .bg(rgb(SIDEBAR))
-                .overflow_hidden();
-            let total = requires.len();
-            for (index, id) in requires.iter().enumerate() {
-                let name = self.mod_name(id);
-                let installed = self.session.mods.iter().any(|entry| &entry.id == id);
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .when(index + 1 != total, |el| el.border_b_1().border_color(rgb(RULE)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().size(px(6.)).rounded_full().bg(rgb(if installed {
-                                    SAFE
-                                } else {
-                                    ORANGE
-                                })))
-                                .child(sans(div(), 11.).text_color(rgb(TEXT)).child(name)),
-                        )
-                        .child(
-                            mono(div(), 9.)
-                                .text_color(rgb(if installed { SAFE } else { ORANGE }))
-                                .child(if installed { "Installed" } else { "Missing" }),
-                        ),
-                );
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        sans(div(), 13.)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
-                            .child("Required Workshop items"),
-                    )
-                    .child(list),
-            );
-        }
-
-        let focus = self.dialog_focus.clone().expect("dialog focus");
-        modal(
-            "download",
-            720.,
-            None,
-            &focus,
-            cx.listener(|this, _, _, cx| {
-                this.download_open = false;
-                cx.notify();
-            }),
-            move |dialog| {
-                dialog.max_h(px(760.)).child(cover).child(body).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .px_6()
-                        .py_3()
-                        .bg(rgb(SIDEBAR))
-                        .border_t_1()
-                        .border_color(rgb(RULE))
-                        .child(
-                            sans(div(), 11.)
-                                .id("download-cancel")
-                                .tag(|| "download-cancel".to_string())
-                                .interactive()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_4()
-                                .py_1()
-                                .rounded(px(4.))
-                                .bg(rgb(RUST_DIM))
-                                .text_color(rgb(0xffdad7))
-                                .hover(hover_dim)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if cancel_flag.load(Ordering::SeqCst) {
-                                        return;
-                                    }
-                                    cancel_flag.store(true, Ordering::SeqCst);
-                                    let _ = std::fs::write(&cancel_path, b"cancel");
-                                    if let Some(download) = this.download.as_mut() {
-                                        download.stage = Some("Cancelling...".to_owned());
-                                    }
-                                    this.message("Cancelling download", cx);
-                                    cx.notify();
-                                }))
-                                .child(icon(div(), 14.).child("close"))
-                                .child("Cancel download"),
-                        )
-                        .child(
-                            sans(div(), 11.)
-                                .id("download-background")
-                                .tag(|| "download-background".to_string())
-                                .interactive()
-                                .px_4()
-                                .py_1()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(rgb(RULE))
-                                .text_color(rgb(TEXT))
-                                .hover(|el| el.bg(rgb(CARD_2)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.download_open = false;
-                                    cx.notify();
-                                }))
-                                .child("Run in background"),
-                        ),
-                )
-            },
-        )
     }
 }
