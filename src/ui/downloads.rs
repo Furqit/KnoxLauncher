@@ -10,11 +10,11 @@ pub(in crate::ui) fn steam_cancel_path(seq: u64) -> PathBuf {
 impl KnoxApp {
     pub(super) fn start_download(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         if !id.bytes().all(|value| value.is_ascii_digit()) {
-            self.message("Invalid Workshop item id", cx);
+            self.show_toast(ToastKind::Error, "Invalid Workshop item id", cx);
             return;
         }
         if crate::store::game_running() {
-            self.message("Close Project Zomboid before installing or updating mods", cx);
+            self.warn("Close Project Zomboid before installing or updating mods", cx);
             return;
         }
         if self
@@ -36,7 +36,7 @@ impl KnoxApp {
         }
         let steam_ready = self.steam_install_ready();
         if steam_ready && !crate::steam_bridge::running() {
-            self.message("Steam is not running. Launch Steam to download Workshop mods.", cx);
+            self.warn("Steam is not running. Launch Steam to download Workshop mods.", cx);
             return;
         }
         let settings = self.session.settings.clone();
@@ -211,9 +211,6 @@ impl KnoxApp {
         download.last_at = now;
         download.done = done;
         download.total = total;
-        if !self.download_open {
-            self.status = format!("Downloading {:.0}%", percent(done, total));
-        }
     }
 
     fn finish_installed(&mut self, ids: &[String], cx: &mut Context<Self>) -> bool {
@@ -352,7 +349,7 @@ impl KnoxApp {
                     self.start_queued_download(cx);
                     return;
                 }
-                self.message(format!("Download failed: {error}"), cx);
+                self.show_toast(ToastKind::Error, format!("Download failed: {error}"), cx);
                 title = format!("{title}: {error}");
                 false
             }

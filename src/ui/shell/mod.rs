@@ -31,7 +31,8 @@ impl KnoxApp {
         let mut app = Self {
             session,
             status,
-            settings_flash: None,
+            toast: None,
+            toast_seq: 0,
             screen: if setup_needed { Screen::Setup } else { Screen::Mods },
             mod_status: ModStatus::All,
             source: ModSource::All,
@@ -151,24 +152,37 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.status = text.into();
-        cx.notify();
+        self.show_toast(ToastKind::Info, text, cx);
     }
 
-    pub(in crate::ui) fn flash(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let text = text.into();
-        self.settings_flash = Some(text.clone());
+    pub(in crate::ui) fn warn(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_toast(ToastKind::Warning, text, cx);
+    }
+
+    pub(in crate::ui) fn show_toast(
+        &mut self,
+        kind: ToastKind,
+        text: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let seq = self.toast_seq;
+        self.toast = Some(Toast { seq, message: text.into(), kind });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1800)).await;
+            cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.settings_flash.as_deref() == Some(text.as_str()) {
-                    this.settings_flash = None;
+                if this.toast.as_ref().is_some_and(|toast| toast.seq == seq) {
+                    this.toast = None;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    pub(in crate::ui) fn flash(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.message(text, cx);
     }
 
     pub(in crate::ui) fn fail(
@@ -177,7 +191,7 @@ impl KnoxApp {
         error: &impl std::fmt::Display,
         cx: &mut Context<Self>,
     ) {
-        self.message(format!("{label}: {error}"), cx);
+        self.show_toast(ToastKind::Error, format!("{label}: {error}"), cx);
     }
 
     pub(in crate::ui) fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -188,9 +202,7 @@ impl KnoxApp {
             self.refresh_browse_caches();
         }
         self.screen = screen;
-        self.settings_flash = None;
         if screen == Screen::Config {
-            self.status = "Config loaded".to_owned();
             self.load_config(cx);
         }
         let blocks = self

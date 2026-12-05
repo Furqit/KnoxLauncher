@@ -82,7 +82,7 @@ impl KnoxApp {
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.session.settings.minimize_on_launch = *checked;
                                 if let Err(error) = this.session.settings.save() {
-                                    this.flash(format!("Could not save settings: {error}"), cx);
+                                    this.fail("Could not save settings", &error, cx);
                                     return;
                                 }
                                 this.flash(
@@ -164,7 +164,7 @@ impl KnoxApp {
                                             if this.steamcmd_path.is_some() {
                                                 this.flash("SteamCMD executable verified", cx);
                                             } else {
-                                                this.flash("SteamCMD executable not found", cx);
+                                                this.warn("SteamCMD executable not found", cx);
                                             }
                                         }))
                                         .child("Verify"),
@@ -274,7 +274,8 @@ impl KnoxApp {
                                                                         .settings
                                                                         .save()
                                                                     {
-                                                                        this.flash(
+                                                                        this.show_toast(
+                                                                            ToastKind::Error,
                                                                             format!(
                                                                                 "SteamCMD installed, could not save: {error}"
                                                                             ),
@@ -289,7 +290,8 @@ impl KnoxApp {
                                                                     true
                                                                 }
                                                                 Some(Err(error)) => {
-                                                                    this.flash(
+                                                                    this.show_toast(
+                                                                        ToastKind::Error,
                                                                         format!(
                                                                             "SteamCMD install failed: {error}"
                                                                         ),
@@ -610,7 +612,7 @@ impl KnoxApp {
 
     pub(super) fn change_game_dir(&mut self, cx: &mut Context<Self>) {
         if !has_folder_picker() {
-            self.flash("No folder picker available", cx);
+            self.warn("No folder picker available", cx);
             return;
         }
         let start = self
@@ -624,7 +626,7 @@ impl KnoxApp {
         };
         let Some(game_dir) = crate::install::find_game_dir(&picked, self.session.env.platform)
         else {
-            self.flash("No Project Zomboid install in that folder", cx);
+            self.warn("No Project Zomboid install in that folder", cx);
             return;
         };
         let mut settings = self.session.settings.clone();
@@ -634,7 +636,7 @@ impl KnoxApp {
 
     pub(super) fn change_cache_dir(&mut self, cx: &mut Context<Self>) {
         if !has_folder_picker() {
-            self.flash("No folder picker available", cx);
+            self.warn("No folder picker available", cx);
             return;
         }
         let start = self
@@ -647,7 +649,7 @@ impl KnoxApp {
             return;
         };
         if !picked.is_dir() {
-            self.flash("That path is not a folder", cx);
+            self.warn("That path is not a folder", cx);
             return;
         }
         let mut settings = self.session.settings.clone();
@@ -666,21 +668,21 @@ impl KnoxApp {
         };
         let value = input.read(cx).value().trim().to_owned();
         if value.is_empty() {
-            self.flash("Path cannot be empty", cx);
+            self.warn("Path cannot be empty", cx);
             return;
         }
         let path = PathBuf::from(value);
         let mut settings = self.session.settings.clone();
         if is_cache {
             if !path.is_dir() {
-                self.flash("That path is not a folder", cx);
+                self.warn("That path is not a folder", cx);
                 return;
             }
             settings.cache_dir = Some(crate::settings::resolve_dir(&path));
         } else {
             let Some(game_dir) = crate::install::find_game_dir(&path, self.session.env.platform)
             else {
-                self.flash("No Project Zomboid install in that folder", cx);
+                self.warn("No Project Zomboid install in that folder", cx);
                 return;
             };
             settings.game_dir = Some(std::path::absolute(&game_dir).unwrap_or(game_dir));
@@ -696,7 +698,7 @@ impl KnoxApp {
         self.settings_game_input = None;
         self.settings_cache_input = None;
         if let Err(error) = settings.save() {
-            self.flash(format!("Could not save settings: {error}"), cx);
+            self.fail("Could not save settings", &error, cx);
             return;
         }
         let mut env = self.session.env.clone();
@@ -707,7 +709,7 @@ impl KnoxApp {
         if self.session.install.is_some() {
             self.flash(format!("Found {} install(s)", self.session.installs.len()), cx);
         } else {
-            self.flash("No install found in those folders", cx);
+            self.warn("No install found in those folders", cx);
         }
     }
 }

@@ -287,10 +287,24 @@ pub enum UpdateUi {
     Restarting,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Warning,
+    Error,
+}
+
+pub struct Toast {
+    seq: u64,
+    message: String,
+    kind: ToastKind,
+}
+
 pub struct KnoxApp {
     session: Session,
     status: String,
-    settings_flash: Option<String>,
+    toast: Option<Toast>,
+    toast_seq: u64,
     screen: Screen,
     mod_status: ModStatus,
     source: ModSource,

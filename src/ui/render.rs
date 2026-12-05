@@ -368,6 +368,12 @@ impl Render for KnoxApp {
         if self.confirm.is_some() {
             root = root.child(surface_in("modal-confirm", 160, 8., self.render_confirm(cx)));
         }
+        if let Some(toast) = self.render_toast(cx) {
+            root = root.child(
+                deferred(div().absolute().right(px(16.)).bottom(px(36.)).w(px(380.)).child(toast))
+                    .with_priority(300),
+            );
+        }
         root.into_any_element()
     }
 }

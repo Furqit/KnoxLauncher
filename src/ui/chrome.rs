@@ -112,12 +112,8 @@ impl KnoxApp {
             self.steamcmd_stage.clone()
         } else if !self.download_queue.is_empty() {
             format!("{} queued", self.download_queue.len())
-        } else if self.status.starts_with("Download failed") {
-            self.status.clone()
         } else if !self.download_done.is_empty() {
             "Downloads".to_owned()
-        } else if self.screen == Screen::Settings {
-            self.settings_flash.clone().unwrap_or_else(|| "Ready".to_owned())
         } else {
             self.status.clone()
         };
@@ -180,6 +176,45 @@ impl KnoxApp {
                         .into_any_element()
                 },
             ))
+    }
+
+    pub(in crate::ui) fn render_toast(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let toast = self.toast.as_ref()?;
+        let (glyph, color) = match toast.kind {
+            ToastKind::Info => ("info", ACCENT),
+            ToastKind::Warning => ("warning", ORANGE),
+            ToastKind::Error => ("error", RUST),
+        };
+        Some(
+            div()
+                .id("toast")
+                .flex()
+                .items_start()
+                .gap_3()
+                .w_full()
+                .p_4()
+                .rounded(px(6.))
+                .bg(rgb(CARD))
+                .border_1()
+                .border_color(rgb(RULE))
+                .child(icon(div(), 18.).text_color(rgb(color)).child(glyph))
+                .child(
+                    sans(div().flex_1().min_w_0(), 12.)
+                        .text_color(rgb(TEXT))
+                        .child(toast.message.clone()),
+                )
+                .child(close_button(
+                    "toast-close",
+                    cx.listener(|this, _, _, cx| {
+                        this.toast = None;
+                        cx.notify();
+                    }),
+                ))
+                .into_any_element(),
+        )
     }
 }
 
