@@ -3,6 +3,20 @@ use std::process::{Child, Command, Output, Stdio};
 
 use crate::model::Platform;
 
+#[cfg(windows)]
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    use std::os::windows::process::CommandExt as _;
+
+    let mut command = Command::new(program);
+    command.creation_flags(0x0800_0000);
+    command
+}
+
+#[cfg(not(windows))]
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    Command::new(program)
+}
+
 pub const LINUX_STEAMCMD_URL: &str =
     "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz";
 pub const WINDOWS_STEAMCMD_URL: &str =
@@ -64,11 +78,15 @@ pub fn game_pid() -> Option<u32> {
 }
 
 pub fn stop_game(pid: u32) -> std::io::Result<()> {
-    let status = if cfg!(windows) {
-        Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status()?
+    let pid = pid.to_string();
+    let mut command =
+        if cfg!(windows) { hidden_command("taskkill") } else { hidden_command("kill") };
+    if cfg!(windows) {
+        command.args(["/PID", &pid, "/T", "/F"]);
     } else {
-        Command::new("kill").arg(pid.to_string()).status()?
-    };
+        command.arg(&pid);
+    }
+    let status = command.status()?;
     if status.success() {
         Ok(())
     } else {
@@ -98,11 +116,11 @@ fn linux_game_pid() -> Option<u32> {
 
 #[cfg(windows)]
 fn windows_game_pid() -> Option<u32> {
-    let output = Command::new("powershell")
+    let output = hidden_command("powershell")
         .args([
             "-NoProfile",
             "-Command",
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'projectzomboid|pzexeconfig' } | Select-Object -First 1 -ExpandProperty ProcessId",
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -notmatch '^(powershell|pwsh|knox-)' -and ($_.Name -match '^ProjectZomboid(64|32)?\\.exe$' -or $_.CommandLine -match 'projectzomboid|pzexeconfig') } | Select-Object -First 1 -ExpandProperty ProcessId",
         ])
         .output()
         .ok()?;

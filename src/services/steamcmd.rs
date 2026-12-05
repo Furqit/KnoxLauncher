@@ -264,7 +264,7 @@ fn download_file(
 }
 
 fn run_bootstrap(program: &Path) -> Result<(), SteamcmdError> {
-    let output = Command::new(program)
+    let output = platform::hidden_command(program)
         .arg("+quit")
         .output()
         .map_err(|error| SteamcmdError::Bootstrap(error.to_string()))?;
@@ -327,7 +327,7 @@ pub fn download_item_with(
     if !id.chars().all(|c| c.is_ascii_digit()) {
         return Err(SteamcmdError::Run("invalid id".to_owned()));
     }
-    let mut child = Command::new(steamcmd)
+    let mut child = platform::hidden_command(steamcmd)
         .args(["+login", "anonymous", "+workshop_download_item", APP_ID, id, "+quit"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

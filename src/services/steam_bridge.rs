@@ -40,11 +40,12 @@ pub fn running() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("tasklist").args(["/FI", "IMAGENAME eq steam.exe", "/NH"]).output().is_ok_and(
-            |output| {
+        crate::platform::hidden_command("tasklist")
+            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
+            .output()
+            .is_ok_and(|output| {
                 String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("steam.exe")
-            },
-        )
+            })
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -92,7 +93,7 @@ pub fn install(
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
     let helper = helper().ok_or_else(|| "Steam helper is not installed".to_owned())?;
-    let mut command = Command::new(helper);
+    let mut command = crate::platform::hidden_command(helper);
     command.arg("install").arg(id);
     if let Some(path) = cancel_path {
         command.arg(path);
@@ -146,7 +147,7 @@ pub fn uninstall(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let helper = helper().ok_or_else(|| "Steam helper is not installed".to_owned())?;
-    let mut command = Command::new(helper);
+    let mut command = crate::platform::hidden_command(helper);
     command.arg("uninstall").arg(id).stdout(Stdio::piped()).stderr(Stdio::null());
     apply_library_path(&mut command, lib_dir);
     let mut child =

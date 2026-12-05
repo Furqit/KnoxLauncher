@@ -200,7 +200,7 @@ fn is_game_process(comm: &str, cmdline: &[u8]) -> bool {
 
 #[cfg(windows)]
 fn tasklist_running() -> bool {
-    let Ok(output) = std::process::Command::new("tasklist")
+    let Ok(output) = crate::platform::hidden_command("tasklist")
         .args(["/FI", "IMAGENAME eq ProjectZomboid64.exe"])
         .output()
     else {

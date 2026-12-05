@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use gpui_kit::platform::application;
 use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use knox_launcher::ui::KnoxApp;
