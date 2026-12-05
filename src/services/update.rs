@@ -169,11 +169,23 @@ fn swap_in(
         .map_err(|source| UpdateError::Io { path: staged.to_path_buf(), source })?;
     make_executable(staged)
         .map_err(|source| UpdateError::Io { path: staged.to_path_buf(), source })?;
-    fs::rename(current_exe, backup)
+    move_file(current_exe, backup)
         .map_err(|source| UpdateError::Io { path: current_exe.to_path_buf(), source })?;
     if let Err(source) = fs::rename(staged, current_exe) {
-        let _ = fs::rename(backup, current_exe);
+        let _ = move_file(backup, current_exe);
         return Err(UpdateError::Io { path: current_exe.to_path_buf(), source });
+    }
+    Ok(())
+}
+
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    if let Err(error) = fs::remove_file(from) {
+        let _ = fs::remove_file(to);
+        return Err(error);
     }
     Ok(())
 }
@@ -181,7 +193,7 @@ fn swap_in(
 fn restore(current_exe: &Path, staged: &Path, backup: &Path) {
     let _ = fs::remove_file(staged);
     if !current_exe.exists() && backup.is_file() {
-        let _ = fs::rename(backup, current_exe);
+        let _ = move_file(backup, current_exe);
     }
 }
 
@@ -330,9 +342,14 @@ fn update_dir() -> Result<PathBuf, UpdateError> {
     let directory = base.join("updates");
     fs::create_dir_all(&directory)
         .map_err(|source| UpdateError::Io { path: directory.clone(), source })?;
+    let metadata = fs::symlink_metadata(&directory)
+        .map_err(|source| UpdateError::Io { path: directory.clone(), source })?;
+    if !metadata.file_type().is_dir() {
+        return Err(UpdateError::UntrustedRequest);
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .map_err(|source| UpdateError::Io { path: directory.clone(), source })?;
         let mode = fs::metadata(&directory)
@@ -342,8 +359,22 @@ fn update_dir() -> Result<PathBuf, UpdateError> {
         if mode & 0o077 != 0 {
             return Err(UpdateError::UntrustedRequest);
         }
+        #[cfg(target_os = "linux")]
+        if current_uid().is_some_and(|uid| metadata.uid() != uid) {
+            return Err(UpdateError::UntrustedRequest);
+        }
     }
     Ok(directory)
+}
+
+#[cfg(target_os = "linux")]
+fn current_uid() -> Option<u32> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|value| value.parse().ok())
 }
 
 pub fn check_latest(current: &str) -> Result<Option<AvailableUpdate>, UpdateError> {
@@ -483,6 +514,7 @@ pub fn run_helper() -> bool {
     wait_for_parent(parent);
     if let Err(error) = install_request(&request) {
         log_update(&format!("update failed: {error}"));
+        record_failure(&error.to_string());
     }
     true
 }
@@ -508,13 +540,20 @@ fn helper_request(args: &[String]) -> Option<(PathBuf, u32)> {
 }
 
 fn install_request(request_path: &Path) -> Result<(), UpdateError> {
-    let metadata = fs::symlink_metadata(request_path)
+    let directory = fs::canonicalize(update_dir()?)
         .map_err(|source| UpdateError::Io { path: request_path.to_path_buf(), source })?;
+    let request_path = fs::canonicalize(request_path)
+        .map_err(|source| UpdateError::Io { path: request_path.to_path_buf(), source })?;
+    if request_path.parent() != Some(directory.as_path()) {
+        return Err(UpdateError::UntrustedRequest);
+    }
+    let metadata = fs::symlink_metadata(&request_path)
+        .map_err(|source| UpdateError::Io { path: request_path.clone(), source })?;
     if !metadata.file_type().is_file() {
         return Err(UpdateError::UntrustedRequest);
     }
-    let bytes = fs::read(request_path)
-        .map_err(|source| UpdateError::Io { path: request_path.to_path_buf(), source })?;
+    let bytes = fs::read(&request_path)
+        .map_err(|source| UpdateError::Io { path: request_path.clone(), source })?;
     let request: UpdateRequest = serde_json::from_slice(&bytes).map_err(|source| {
         UpdateError::Schema { message: format!("invalid update request: {source}") }
     })?;
@@ -540,24 +579,64 @@ fn install_request(request_path: &Path) -> Result<(), UpdateError> {
     {
         return Err(UpdateError::InvalidArtifactName);
     }
-    let directory = request_path.parent().ok_or(UpdateError::InvalidArtifactName)?;
-    let artifact = directory.join(artifact_name);
-    if !verify_file(&artifact, &manifest.sha256) {
-        return Err(UpdateError::HashMismatch {
-            expected: manifest.sha256,
-            actual: hash_file(&artifact).unwrap_or_else(|| "unreadable".to_owned()),
-        });
+    let artifact = fs::canonicalize(directory.join(artifact_name))
+        .map_err(|source| UpdateError::Io { path: directory.join(artifact_name), source })?;
+    if artifact.parent() != Some(directory.as_path()) {
+        return Err(UpdateError::UntrustedRequest);
+    }
+    if !fs::symlink_metadata(&artifact).map(|meta| meta.file_type().is_file()).unwrap_or(false) {
+        return Err(UpdateError::UntrustedRequest);
+    }
+    let staged = staging_path(&directory);
+    let mut source = fs::File::open(&artifact)
+        .map_err(|source| UpdateError::Io { path: artifact.clone(), source })?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut staged_file =
+        options.open(&staged).map_err(|source| UpdateError::Io { path: staged.clone(), source })?;
+    let copied = io::copy(&mut source, &mut staged_file)
+        .and_then(|_| staged_file.sync_all())
+        .map_err(|source| UpdateError::Io { path: staged.clone(), source });
+    drop(staged_file);
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&staged);
+        return Err(error);
+    }
+    let actual = hash_file(&staged).ok_or_else(|| UpdateError::Io {
+        path: staged.clone(),
+        source: io::Error::new(io::ErrorKind::InvalidData, "cannot read the update artifact"),
+    })?;
+    if !actual.eq_ignore_ascii_case(&manifest.sha256) {
+        let _ = fs::remove_file(&staged);
+        return Err(UpdateError::HashMismatch { expected: manifest.sha256, actual });
     }
     if kind == AssetKind::AppImage && std::env::var_os("APPIMAGE").is_none() {
+        let _ = fs::remove_file(&staged);
         return Err(UpdateError::Install {
             message: "cannot locate the running AppImage".to_owned(),
         });
     }
     let target = install_target(kind);
-    apply_update(&artifact, kind, &target)?;
+    if let Err(error) = apply_update(&staged, kind, &target) {
+        let _ = fs::remove_file(&staged);
+        return Err(error);
+    }
     let _ = fs::remove_file(request_path);
     let _ = fs::remove_file(&artifact);
+    clear_failure();
     Ok(())
+}
+
+static STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn staging_path(directory: &Path) -> PathBuf {
+    let seq = STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    directory.join(format!(".artifact-{}-{seq}.staged", std::process::id()))
 }
 
 fn fetch(url: &str, seconds: u64) -> Result<Vec<u8>, UpdateError> {
@@ -674,6 +753,41 @@ fn install_package(program: &str, flags: &[&str], path: &Path) -> Result<bool, U
     }
     let _ = fs::remove_file(path);
     Ok(true)
+}
+
+fn failure_path() -> Option<PathBuf> {
+    update_dir().ok().map(|directory| directory.join("update.failed"))
+}
+
+fn record_failure(message: &str) {
+    let Some(path) = failure_path() else {
+        return;
+    };
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(path) {
+        let _ = writeln!(file, "{message}");
+    }
+}
+
+#[must_use]
+pub fn take_failure() -> Option<String> {
+    let path = failure_path()?;
+    let message = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(path);
+    let message = message.trim().to_owned();
+    (!message.is_empty()).then_some(message)
+}
+
+fn clear_failure() {
+    if let Some(path) = failure_path() {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn log_update(message: &str) {

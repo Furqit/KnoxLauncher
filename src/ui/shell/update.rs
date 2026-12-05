@@ -17,7 +17,10 @@ impl KnoxApp {
     fn check_update(&mut self, cx: &mut Context<Self>) {
         if matches!(
             self.update,
-            UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
+            UpdateUi::Downloading { .. }
+                | UpdateUi::Ready { .. }
+                | UpdateUi::Restarting
+                | UpdateUi::Failed { .. }
         ) {
             return;
         }

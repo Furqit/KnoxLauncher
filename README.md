@@ -20,7 +20,7 @@
 - Keeps named profiles with their own mod list, loader and load order.
 - Edits `options.ini` and per-mod `ModOptions.ini` entries.
 - Checks the active set before launch and explains what blocks it.
-- Launches under Vanilla, ZombieBuddy or Leaf.
+- Launches under Vanilla, ZombieBuddy, Avrix or Leaf.
 
 ## Install
 
@@ -38,7 +38,21 @@ launcher and the `knox-steam` helper together.
   xkbcommon, xkbcommon-x11 and Wayland or X11.
 - Project Zomboid from Steam, GOG or a manual folder.
 - Steam running for the Steamworks install path.
-- `curl` on the PATH for Workshop requests.
+- `xdg-utils` to open folders and links, `tar` to install SteamCMD, and
+  `polkit` (`pkexec`) to apply package updates. The Linux packages declare all
+  three.
+
+## Verify a release
+
+Every release publishes `SHA256SUMS`, `SHA256SUMS.sig` and
+`knox-release-pub.pem`. The signature uses the same Ed25519 key that signs the
+update manifests:
+
+```sh
+openssl pkeyutl -verify -rawin -pubin -inkey knox-release-pub.pem \
+  -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum -c SHA256SUMS
+```
 
 ## Run from source
 

@@ -45,7 +45,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: Furq <contactfurq@gmail.com>
-Depends: libc6 (>= $glibc_min), libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libfontconfig1, libfreetype6, libwayland-client0, libxcb1, libegl1, libgl1, libgles2
+Depends: libc6 (>= $glibc_min), libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libfontconfig1, libfreetype6, libwayland-client0, libxcb1, libegl1, libgl1, libgles2, xdg-utils, tar, pkexec | policykit-1
 Description: Project Zomboid launcher with mod loaders and profiles
  Finds Project Zomboid installs, manages mod lists and profiles, edits
  options.ini and ModOptions.ini, installs Workshop items through Steam, and
@@ -73,6 +73,9 @@ Requires: (libxcb or libxcb1)
 Requires: (mesa-libGL or libGL1)
 Requires: (mesa-libEGL or libEGL1)
 Requires: (libglvnd-gles or mesa-libGLESv2 or libGLESv2)
+Requires: xdg-utils
+Requires: tar
+Requires: polkit
 
 %description
 Finds Project Zomboid installs, manages mod lists and profiles, edits

@@ -1,4 +1,4 @@
-FROM docker.io/library/rust:bookworm
+FROM docker.io/library/rust:bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential clang lld cmake pkg-config \

@@ -40,6 +40,8 @@ cp assets/knox-launcher.desktop "$appdir/knox-launcher.desktop"
 cp assets/io.github.furqit.KnoxLauncher.metainfo.xml \
     "$appdir/usr/share/metainfo/io.github.furqit.KnoxLauncher.metainfo.xml"
 cp LICENSE "$appdir/usr/share/licenses/knox-launcher/LICENSE"
+cp assets/fonts/OFL.txt assets/fonts/APACHE-2.0.txt \
+    "$appdir/usr/share/licenses/knox-launcher/"
 
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh

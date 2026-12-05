@@ -49,6 +49,10 @@ jobs:
         run: cargo clippy --all-targets --locked --features steam,x11 -- -D warnings
       - name: Tests
         run: cargo test --locked --features steam,x11
+      - name: Check test support
+        run: cargo check --all-targets --locked --features test-support,steam,x11
+      - name: Audits
+        run: ./scripts/knox-audit.sh "$RUNNER_TEMP/knox-audit"
       - name: Release build
         run: cargo build --release --locked --features steam,x11 --bin knox-launcher --bin knox-steam
 
@@ -201,6 +205,16 @@ jobs:
           sha256sum *.deb *.rpm *.AppImage *.pkg.tar.zst *setup.exe \
             latest-*.json latest-*.json.sig > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Sign checksums
+        env:
+          KNOX_UPDATE_KEY_FILE: ${{ runner.temp }}/update-key.pem
+        run: |
+          set -euo pipefail
+          openssl pkey -in "$KNOX_UPDATE_KEY_FILE" -pubout -out dist/knox-release-pub.pem
+          openssl pkeyutl -sign -rawin -inkey "$KNOX_UPDATE_KEY_FILE" \
+            -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey dist/knox-release-pub.pem \
+            -in dist/SHA256SUMS -sigfile dist/SHA256SUMS.sig
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -209,7 +223,8 @@ jobs:
           title="Knox Launcher ${TAG#v}"
           notes="Linux and Windows packages for Knox Launcher ${TAG#v}."
           files=(dist/*.deb dist/*.rpm dist/*.AppImage dist/*.pkg.tar.zst dist/*.exe \
-            dist/latest-*.json dist/latest-*.json.sig dist/SHA256SUMS)
+            dist/latest-*.json dist/latest-*.json.sig dist/SHA256SUMS \
+            dist/SHA256SUMS.sig dist/knox-release-pub.pem)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else

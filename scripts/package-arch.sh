@@ -55,7 +55,7 @@ pkgdesc="Project Zomboid launcher with mod loaders and profiles"
 arch=('x86_64')
 url='https://github.com/Furqit/KnoxLauncher'
 license=('GPL-3.0-only')
-depends=('glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libxcb' 'libglvnd' 'mesa' 'vulkan-icd-loader')
+depends=('glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libxcb' 'libglvnd' 'mesa' 'vulkan-icd-loader' 'xdg-utils' 'tar' 'polkit')
 options=('!debug' '!strip')
 
 package() {
@@ -73,7 +73,7 @@ EOF
 image=knox-launcher-arch
 if ! "$runner" image inspect "$image" >/dev/null 2>&1; then
     "$runner" build -t "$image" - <<'EOF'
-FROM archlinux:latest
+FROM docker.io/library/archlinux:latest@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7
 RUN pacman -Syu --noconfirm --needed base-devel
 EOF
 fi
