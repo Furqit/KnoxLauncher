@@ -7,12 +7,10 @@ mod update;
 
 impl KnoxApp {
     pub fn new() -> Self {
-        let mut session = if false { Session::discover() } else { Session::blank() };
+        let session = if false { Session::discover() } else { Session::blank() };
         let steamcmd_path = crate::steamcmd::detect(&session.settings);
-        let detected_loaders =
-            session.install.as_ref().map(crate::loaders::detect).unwrap_or_default();
+        let detected_loaders = session.loaders.clone();
         let setup_needed = !session.settings.setup_done;
-        let _ = session.import_game_profiles();
         let status = if !false {
             "Scanning...".to_owned()
         } else if session.install.is_none() {
@@ -34,16 +32,27 @@ impl KnoxApp {
             toast: None,
             toast_seq: 0,
             screen: if setup_needed { Screen::Setup } else { Screen::Mods },
-            mod_status: ModStatus::All,
-            source: ModSource::All,
-            mod_type: ModType::Any,
+            mod_filters: ModFilters::default(),
+            mod_pending: None,
             mod_row_menu: None,
             mod_selected: std::collections::HashSet::new(),
             mod_visible: Vec::new(),
+            mod_search: std::collections::HashMap::new(),
+            mod_query: String::new(),
+            mod_view: None,
+            mod_generation: 0,
+            enabled_count: 0,
+            enabled_ids: std::collections::HashSet::new(),
+            profile_jars: std::collections::HashMap::new(),
+            session_revision: 0,
+            mod_profile_only: true,
             mod_sort: ModSort::LoadOrder,
+            mod_focus: None,
+            mod_handles: std::collections::HashMap::new(),
             detail: None,
             detail_disk: None,
             hovered: std::collections::HashSet::new(),
+            workshop_link_hover: None,
             menu_guard: None,
             blocked_dialog: false,
             blocked_rows: Vec::new(),
@@ -62,27 +71,25 @@ impl KnoxApp {
             confirm: None,
             dialog_focus: None,
             dialog_key: None,
-            profile_copy: true,
+            profile_copy: false,
             profile_input: None,
             settings_game_input: None,
             settings_cache_input: None,
             filters_open: false,
             mod_sort_menu: false,
-            mod_jar: None,
-            mod_config: None,
-            mod_show_disabled: true,
-            browse_pending: BrowseFilters::default(),
-            browse_categories: Vec::new(),
+            browse_filters: BrowseFilters::default(),
+            browse_pending: None,
             browse_stream: Vec::new(),
             browse_stream_page: 1,
+            browse_stream_first: 1,
             browse_stream_key: String::new(),
-            mod_pending: ModFilters::default(),
             browse_query: String::new(),
             browse_search_seq: 0,
             browse_last_fetched: String::new(),
             browse_generation: 0,
             browse_previews: std::collections::HashSet::new(),
             browse_images: std::collections::HashMap::new(),
+            browse_blocks: Vec::new(),
             browse_detail_loading: None,
             browse_installed: std::collections::HashSet::new(),
             browse_updates: std::collections::HashSet::new(),
@@ -92,21 +99,13 @@ impl KnoxApp {
             browse_items: Vec::new(),
             browse_total: 0,
             browse_page: 1,
-            browse_category: None,
-            browse_build: None,
             browse_sort_open: false,
             browse_prefetching: false,
             browse_filters_open: false,
-            browse_days: None,
-            browse_bytecode: None,
-            browse_compatible: false,
-            browse_deps: false,
-            browse_hide_installed: false,
             browse_loading: false,
             grid_generation: 0,
             scanning: false,
             discovery_started: false,
-            busy: None,
             profile_menu: false,
             browse_open: None,
             mod_input: None,
@@ -130,13 +129,12 @@ impl KnoxApp {
             steamcmd_stage: String::new(),
             detected_loaders,
             mod_recent: std::collections::HashMap::new(),
-            mod_categories: Vec::new(),
-            mod_updates_only: false,
             mod_tags: std::collections::HashMap::new(),
             mod_covers: std::collections::HashMap::new(),
             mod_updates: std::collections::HashSet::new(),
             mod_subscribers: std::collections::HashMap::new(),
             mod_updates_checked: false,
+            mod_updates_failed: false,
             mod_updates_seq: 0,
             setup_step: 0,
             setup_progress: 0.0,
@@ -146,7 +144,8 @@ impl KnoxApp {
             game_running: false,
             game_pid: None,
             game_watch_started: false,
-            update: UpdateUi::Idle,
+            update: crate::update::take_failure()
+                .map_or(UpdateUi::Idle, |message| UpdateUi::Failed { message }),
             update_seq: 0,
             update_started: false,
         };
@@ -215,6 +214,7 @@ impl KnoxApp {
         } else if screen == Screen::Mods {
             self.refresh_mod_caches();
             self.refresh_browse_caches();
+            self.mod_updates_failed = false;
         } else if screen == Screen::Browse {
             self.refresh_browse_caches();
             if self.browse_items.is_empty() && !self.browse_loading {

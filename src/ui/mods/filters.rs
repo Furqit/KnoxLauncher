@@ -13,6 +13,9 @@ impl KnoxApp {
         sans(div(), 10.)
             .id(format!("{prefix}-{key}"))
             .tag(move || format!("{prefix}-filter-chip:{key}"))
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .aria_selected(active)
             .interactive()
             .px_2()
             .py_1()
@@ -47,6 +50,9 @@ impl KnoxApp {
         div()
             .id(format!("{prefix}-{key}"))
             .tag(move || format!("{prefix}-filter-toggle:{key}"))
+            .role(gpui_kit::Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(if on { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
             .interactive()
             .flex()
             .items_center()
@@ -69,6 +75,7 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn render_filters(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pending = self.mod_pending.as_ref().expect("mod filter panel open");
         let mut panel = div()
             .id("mods-filters")
             .w_full()
@@ -89,10 +96,10 @@ impl KnoxApp {
             status = status.child(self.filter_chip(
                 "mod",
                 value.label(),
-                self.mod_pending.status == value,
+                pending.status == value,
                 format!("status-{}", value.label()),
                 cx,
-                move |this, _| this.mod_pending.status = value,
+                move |this, _| this.mod_pending_mut().status = value,
             ));
         }
         panel = panel.child(Self::filter_group("Status", status));
@@ -102,26 +109,23 @@ impl KnoxApp {
             source = source.child(self.filter_chip(
                 "mod",
                 value.label(),
-                self.mod_pending.source == value,
+                pending.source == value,
                 format!("source-{}", value.label()),
                 cx,
-                move |this, _| this.mod_pending.source = value,
+                move |this, _| this.mod_pending_mut().source = value,
             ));
         }
         panel = panel.child(Self::filter_group("Source", source));
 
         let mut loader = div().flex().flex_wrap().gap_1();
         for value in ModType::ALL {
-            if value == ModType::Jar {
-                continue;
-            }
             loader = loader.child(self.filter_chip(
                 "mod",
                 value.label(),
-                self.mod_pending.loader == value,
+                pending.loader == value,
                 format!("loader-{}", value.label()),
                 cx,
-                move |this, _| this.mod_pending.loader = value,
+                move |this, _| this.mod_pending_mut().loader = value,
             ));
         }
         panel = panel.child(Self::filter_group("Loader", loader));
@@ -130,25 +134,24 @@ impl KnoxApp {
         categories = categories.child(self.filter_chip(
             "mod",
             "All",
-            self.mod_pending.categories.is_empty(),
+            pending.categories.is_empty(),
             "category-All".to_owned(),
             cx,
-            |this, _| this.mod_pending.categories.clear(),
+            |this, _| this.mod_pending_mut().categories.clear(),
         ));
         for (label, tag) in CATEGORY_FILTERS {
             categories = categories.child(self.filter_chip(
                 "mod",
                 label,
-                self.mod_pending.categories.contains(&tag),
+                pending.categories.contains(&tag),
                 format!("category-{label}"),
                 cx,
                 move |this, _| {
-                    if let Some(index) =
-                        this.mod_pending.categories.iter().position(|item| *item == tag)
-                    {
-                        this.mod_pending.categories.remove(index);
+                    let pending = this.mod_pending_mut();
+                    if let Some(index) = pending.categories.iter().position(|item| *item == tag) {
+                        pending.categories.remove(index);
                     } else {
-                        this.mod_pending.categories.push(tag);
+                        pending.categories.push(tag);
                     }
                 },
             ));
@@ -160,10 +163,10 @@ impl KnoxApp {
             install = install.child(self.filter_chip(
                 "mod",
                 label,
-                self.mod_pending.updates_only == value,
+                pending.updates_only == value,
                 format!("updates-{label}"),
                 cx,
-                move |this, _| this.mod_pending.updates_only = value,
+                move |this, _| this.mod_pending_mut().updates_only = value,
             ));
         }
         panel = panel.child(Self::filter_group("Install state", install));
@@ -179,10 +182,10 @@ impl KnoxApp {
             bytecode = bytecode.child(self.filter_chip(
                 "mod",
                 label,
-                self.mod_pending.jar == value,
+                pending.jar == value,
                 format!("jar-{label}"),
                 cx,
-                move |this, _| this.mod_pending.jar = value,
+                move |this, _| this.mod_pending_mut().jar = value,
             ));
         }
         panel = panel.child(Self::filter_group("Bytecode", bytecode));
@@ -198,10 +201,10 @@ impl KnoxApp {
             configs = configs.child(self.filter_chip(
                 "mod",
                 label,
-                self.mod_pending.config == value,
+                pending.config == value,
                 format!("config-{label}"),
                 cx,
-                move |this, _| this.mod_pending.config = value,
+                move |this, _| this.mod_pending_mut().config = value,
             ));
         }
         panel = panel.child(Self::filter_group("Config", configs));
@@ -211,15 +214,18 @@ impl KnoxApp {
                 self.filter_toggle(
                     "mod",
                     "Show disabled",
-                    self.mod_pending.show_disabled,
+                    pending.show_disabled,
                     "show-disabled",
                     cx,
-                    |this, _| this.mod_pending.show_disabled = !this.mod_pending.show_disabled,
+                    |this, _| {
+                        let pending = this.mod_pending_mut();
+                        pending.show_disabled = !pending.show_disabled;
+                    },
                 ),
             ),
         );
 
-        let active = self.mod_pending.active_count();
+        let active = pending.active_count();
         panel.child(
             div()
                 .flex()
@@ -252,7 +258,7 @@ impl KnoxApp {
                                             state.set_value("", window, cx);
                                         });
                                     }
-                                    this.mod_pending = ModFilters::default();
+                                    this.mod_pending = Some(ModFilters::default());
                                     this.apply_mod_filters(cx);
                                 }))
                                 .child("Reset filters"),
@@ -278,16 +284,14 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn apply_mod_filters(&mut self, cx: &mut Context<Self>) {
-        let pending = self.mod_pending.clone();
-        self.mod_status = pending.status;
-        self.source = pending.source;
-        self.mod_type = pending.loader;
-        self.mod_categories = pending.categories;
-        self.mod_updates_only = pending.updates_only;
-        self.mod_jar = pending.jar;
-        self.mod_config = pending.config;
-        self.mod_show_disabled = pending.show_disabled;
+        if let Some(pending) = &self.mod_pending {
+            self.mod_filters = pending.clone();
+        }
         cx.notify();
+    }
+
+    fn mod_pending_mut(&mut self) -> &mut ModFilters {
+        self.mod_pending.as_mut().expect("mod filter panel open")
     }
 
     pub(in crate::ui) fn mod_name(&self, id: &str) -> String {

@@ -3,6 +3,7 @@ use super::*;
 impl Render for KnoxApp {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        self.sync_session_derived();
         if !self.discovery_started {
             self.discovery_started = true;
             self.rediscover(
@@ -37,7 +38,7 @@ impl Render for KnoxApp {
             self.game_watch_started = true;
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
                     let pid = cx
                         .background_executor()
                         .spawn(async move { crate::platform::game_pid() })
@@ -99,8 +100,9 @@ impl Render for KnoxApp {
                     .placeholder("Filter installed mods by name, mod ID, author, or description...")
             });
             self.mod_sub =
-                Some(cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
+                Some(cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                        this.mod_query = state.read(cx).value().trim().to_lowercase();
                         cx.notify();
                     }
                 }));
@@ -115,11 +117,8 @@ impl Render for KnoxApp {
             Screen::Settings => self.render_settings(window, cx),
         };
 
-        let detail = self
-            .detail
-            .as_ref()
-            .and_then(|id| self.session.mods.iter().find(|item| &item.id == id))
-            .cloned();
+        let detail_id =
+            self.detail.clone().filter(|id| self.session.mods.iter().any(|item| &item.id == id));
 
         if self
             .browse_open
@@ -130,7 +129,7 @@ impl Render for KnoxApp {
         }
         let focus_key = if self.confirm.is_some() {
             Some("confirm")
-        } else if detail.is_some() {
+        } else if detail_id.is_some() {
             Some("detail")
         } else if self.blocked_dialog {
             Some("blocked")
@@ -163,8 +162,8 @@ impl Render for KnoxApp {
         }
         let overlay_key = if self.confirm.is_some() {
             Some("confirm".to_owned())
-        } else if let Some(item) = &detail {
-            Some(format!("detail:{}", item.id))
+        } else if let Some(id) = &detail_id {
+            Some(format!("detail:{id}"))
         } else if self.blocked_dialog {
             Some("blocked".to_owned())
         } else if self.download.is_some() && self.download_open {
@@ -326,51 +325,35 @@ impl Render for KnoxApp {
 
         self.ensure_profile_input(window, cx);
         self.ensure_profile_share_input(window, cx);
-        if let Some(item) = detail {
-            root = root.child(surface_in("modal-detail", 200, 8., self.render_detail(&item, cx)));
+        if let Some(id) = detail_id.as_ref()
+            && let Some(index) = self.session.mods.iter().position(|item| &item.id == id)
+        {
+            let item = &self.session.mods[index];
+            root = root.child(self.render_detail(item, cx));
         }
-        let blocked_open = self.blocked_dialog;
-        if let Some(dialog) = self.overlay_surface(
-            "modal-blocked",
-            blocked_open,
-            (8., 160),
-            window,
-            cx,
-            |this, cx| this.render_blocked_dialog(cx),
-        ) {
-            root = root.child(dialog);
+        if self.blocked_dialog {
+            root = root.child(self.render_blocked_dialog(cx));
         }
         if self.download.is_some() && self.download_open {
-            root =
-                root.child(surface_in("modal-download", 200, 8., self.render_download_dialog(cx)));
+            root = root.child(self.render_download_dialog(cx));
         }
         if self.config_edit.is_some() {
-            root =
-                root.child(surface_in("modal-config-edit", 200, 8., self.render_config_edit(cx)));
+            root = root.child(self.render_config_edit(cx));
         }
         if self.profile_dialog.is_some() {
-            root = root.child(surface_in("modal-profile", 200, 8., self.render_profile_dialog(cx)));
+            root = root.child(self.render_profile_dialog(cx));
         }
         if self.profile_share.is_some() {
-            root = root.child(surface_in(
-                "modal-profile-share",
-                200,
-                8.,
-                self.render_profile_share(cx),
-            ));
+            root = root.child(self.render_profile_share(cx));
         }
         if let Some(id) = self.browse_open.clone()
-            && let Some(item) = self.browse_items.iter().find(|item| item.id == id).cloned()
+            && let Some(index) = self.browse_items.iter().position(|item| item.id == id)
         {
-            root = root.child(surface_in(
-                "modal-workshop",
-                200,
-                8.,
-                self.render_workshop_detail(&item, cx),
-            ));
+            let item = &self.browse_items[index];
+            root = root.child(self.render_workshop_detail(item, cx));
         }
         if self.confirm.is_some() {
-            root = root.child(surface_in("modal-confirm", 160, 8., self.render_confirm(cx)));
+            root = root.child(self.render_confirm(cx));
         }
         if let Some(toast) = self.render_toast_layer(cx) {
             root = root.child(toast);

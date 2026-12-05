@@ -78,7 +78,7 @@ impl KnoxApp {
         } else {
             ORANGE
         };
-        let enabled = enabled_count(self.session.list.as_ref(), &self.session.mods);
+        let enabled = self.enabled_count;
         let installed = self.session.mods.len();
         let left = if self.scanning {
             format!("{} \u{00b7} Scanning mods...", loader_label(self.session.loader))
@@ -91,12 +91,23 @@ impl KnoxApp {
                 if self.session.profiles.len() == 1 { "" } else { "s" }
             )
         } else {
-            format!(
-                "{} \u{00b7} {} / {} enabled",
-                loader_label(self.session.loader),
-                enabled,
-                installed
-            )
+            let editing = self.session.target.as_ref().and_then(|target| {
+                matches!(&target.kind, TargetKind::NewGame).then_some("Editing: New game default")
+            });
+            match editing {
+                Some(editing) => format!(
+                    "{editing} \u{00b7} {} \u{00b7} {} / {} enabled",
+                    loader_label(self.session.loader),
+                    enabled,
+                    installed
+                ),
+                None => format!(
+                    "{} \u{00b7} {} / {} enabled",
+                    loader_label(self.session.loader),
+                    enabled,
+                    installed
+                ),
+            }
         };
         let right = if self.scanning {
             "Reading mod.info files...".to_owned()
@@ -312,19 +323,27 @@ impl KnoxApp {
         if crate::store::game_running() {
             return Err("close Project Zomboid before uninstalling mods".to_owned());
         }
+        let mod_id = self.session.installed_id_for(id).unwrap_or_else(|| id.to_owned());
+        if self.session.other_profile_uses(&mod_id) {
+            self.session.forget_mod(&mod_id).map_err(|error| error.to_string())?;
+            self.refresh_session_caches();
+            return Ok(());
+        }
         if local.is_none() && self.steam_install_ready() {
             let lib_dir =
-                self.session.install.as_ref().and_then(crate::steam_bridge::steam_lib_dir);
+                self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             crate::steam_bridge::uninstall(id, lib_dir.as_deref(), &cancel)?;
             if let Some(library) = self.session.workshop_library() {
                 let path = library.join("steamapps/workshop/content/108600").join(id);
                 let _ = std::fs::remove_dir_all(path);
             }
+            self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
             self.refresh_session_caches();
             self.session.reload().map_err(|error| error.to_string())
         } else if let Some(dir) = local {
             std::fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
+            self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
             self.session.reload().map_err(|error| error.to_string())
         } else {
             self.session.remove_workshop_item(id).map_err(|error| error.to_string())
@@ -357,6 +376,8 @@ impl KnoxApp {
         self.quickfix_open = false;
         self.filters_open = false;
         self.mod_sort_menu = false;
+        self.mod_pending = None;
+        self.browse_pending = None;
         if changed {
             self.menu_guard = Some(Instant::now());
             cx.notify();
@@ -385,18 +406,12 @@ impl KnoxApp {
         self.scanning = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let session = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut session = Session::discover();
-                    let _ = session.import_game_profiles();
-                    session
-                })
-                .await;
+            let session = cx.background_executor().spawn(async move { Session::discover() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.session = session;
                 this.refresh_session_caches();
                 this.mod_updates_checked = false;
+                this.mod_updates_failed = false;
                 this.grid_generation += 1;
                 this.scanning = false;
                 done(this, cx);

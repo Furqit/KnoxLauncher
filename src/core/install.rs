@@ -17,13 +17,18 @@ impl DetectEnv {
     pub fn from_system() -> Self {
         let home = home_dir().unwrap_or_default();
         let platform = crate::platform::current();
-        let mut steam_roots = default_steam_roots(&home, platform);
-        #[cfg(windows)]
-        steam_roots.extend(windows_steam_roots());
-        steam_roots.sort();
-        steam_roots.dedup();
+        let steam_roots = default_steam_roots(&home, platform);
 
         Self { home, platform, steam_roots, manual: Vec::new(), cache_dir: None }
+    }
+
+    pub fn add_platform_roots(&mut self) {
+        #[cfg(windows)]
+        {
+            self.steam_roots.extend(windows_steam_roots());
+            self.steam_roots.sort();
+            self.steam_roots.dedup();
+        }
     }
 }
 
@@ -153,7 +158,7 @@ pub fn detect_all(env: &DetectEnv) -> Vec<Install> {
 }
 
 #[must_use]
-pub fn find_game_dir(candidate: &Path, _platform: Platform) -> Option<PathBuf> {
+pub fn find_game_dir(candidate: &Path) -> Option<PathBuf> {
     [
         candidate.to_path_buf(),
         candidate.join("projectzomboid"),
@@ -183,7 +188,7 @@ fn push_install(
     seen: &mut HashSet<PathBuf>,
     installs: &mut Vec<Install>,
 ) {
-    let Some(game_dir) = find_game_dir(candidate, env.platform) else {
+    let Some(game_dir) = find_game_dir(candidate) else {
         return;
     };
     let key = std::fs::canonicalize(&game_dir).unwrap_or_else(|_| game_dir.clone());
@@ -199,7 +204,7 @@ fn push_install(
     }
     installs.push(Install {
         game_dir,
-        cache_dir: env.cache_dir.clone().unwrap_or_else(|| env.home.join("Zomboid")),
+        cache_dir: env.cache_dir.clone().unwrap_or_else(|| crate::model::cache_dir_for(&env.home)),
         platform: env.platform,
         source,
     });

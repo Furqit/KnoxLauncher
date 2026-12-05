@@ -79,12 +79,15 @@ pub fn game_pid() -> Option<u32> {
 
 pub fn stop_game(pid: u32) -> std::io::Result<()> {
     let pid = pid.to_string();
-    let mut command =
-        if cfg!(windows) { hidden_command("taskkill") } else { hidden_command("kill") };
+    #[cfg(windows)]
+    let mut command = hidden_command("taskkill");
+    #[cfg(not(windows))]
+    let mut command = hidden_command("kill");
     if cfg!(windows) {
         command.args(["/PID", &pid, "/T", "/F"]);
     } else {
-        command.arg(&pid);
+        let group = format!("-{pid}");
+        command.args(["-TERM", "--", group.as_str()]);
     }
     let status = command.status()?;
     if status.success() {
@@ -96,22 +99,41 @@ pub fn stop_game(pid: u32) -> std::io::Result<()> {
 
 #[cfg(not(windows))]
 fn linux_game_pid() -> Option<u32> {
-    for entry in std::fs::read_dir("/proc").ok()? {
-        let Ok(entry) = entry else {
-            continue;
-        };
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
             continue;
         };
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+        let path = entry.path();
+        let comm = std::fs::read_to_string(path.join("comm")).unwrap_or_default();
+        let comm = comm.trim();
+        if is_game_comm(comm) {
+            return Some(pid);
+        }
+        if !comm.is_empty() && comm != "java" {
+            continue;
+        }
+        let Ok(cmdline) = std::fs::read(path.join("cmdline")) else {
             continue;
         };
-        let text = String::from_utf8_lossy(&cmdline).replace('\0', " ").to_ascii_lowercase();
-        if text.contains("projectzomboid") && !text.contains("knox-launcher") {
+        if is_game_cmdline(&cmdline) {
             return Some(pid);
         }
     }
     None
+}
+
+#[cfg(not(windows))]
+fn is_game_comm(comm: &str) -> bool {
+    matches!(comm, "ProjectZomboid64" | "ProjectZomboid32" | "ProjectZomboid6")
+}
+
+#[cfg(not(windows))]
+fn is_game_cmdline(cmdline: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(cmdline).replace('\0', " ").to_ascii_lowercase();
+    let main = text.contains("zombie/gamestates/mainscreenstate")
+        || text.contains("zombie.gamestates.mainscreenstate");
+    let game = text.contains("projectzomboid") || text.contains("zomboid.jar");
+    main && game
 }
 
 #[cfg(windows)]

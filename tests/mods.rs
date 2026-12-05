@@ -75,8 +75,6 @@ fn discover_should_find_local_lua_mod() {
     assert!(found.jars.is_empty());
     assert_eq!(found.requires, ["Base", "More"]);
     assert!(found.incompatible.is_empty());
-    assert_eq!(found.version_min.as_deref(), Some("42.1"));
-    assert_eq!(found.version_max.as_deref(), Some("42.22"));
 }
 
 #[test]

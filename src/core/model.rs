@@ -52,6 +52,10 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os(key).map(PathBuf::from)
 }
 
+pub fn cache_dir_for(home: &std::path::Path) -> PathBuf {
+    home.join("Zomboid")
+}
+
 pub fn default_cache_dir() -> Option<PathBuf> {
-    home_dir().map(|home| home.join("Zomboid"))
+    home_dir().map(|home| cache_dir_for(&home))
 }

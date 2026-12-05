@@ -103,6 +103,49 @@ pub(super) fn surface_in(
     }
 }
 
+pub(super) fn modal(
+    id: &'static str,
+    width: f32,
+    height: Option<f32>,
+    focus: &FocusHandle,
+    on_dismiss: impl Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    body: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+) -> gpui_kit::AnyElement {
+    let mut dialog = div()
+        .id(format!("{id}-dialog"))
+        .track_focus(focus)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .w(px(width))
+        .max_w(gpui_kit::relative(0.92))
+        .max_h(gpui_kit::relative(0.92))
+        .flex()
+        .flex_col()
+        .rounded(px(6.))
+        .overflow_hidden()
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(rgb(RULE));
+    if let Some(height) = height {
+        dialog = dialog.h(px(height));
+    }
+    let dialog = body(dialog);
+    let backdrop = div()
+        .id(format!("{id}-backdrop"))
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x05080fdc))
+        .on_mouse_down(MouseButton::Left, on_dismiss)
+        .child(dialog);
+    surface_in(format!("modal-{id}"), 200, 8., backdrop)
+}
+
 pub(super) fn shimmer(
     id: impl Into<gpui_kit::ElementId>,
     width: f32,
@@ -134,7 +177,7 @@ pub(super) fn shimmer(
     }
     band.with_animation(
         id,
-        Animation::new(Duration::from_millis(period_ms)).repeat().with_easing(ease_in_out),
+        Animation::new(Duration::from_millis(period_ms)).with_easing(ease_in_out),
         move |el, delta| el.left(gpui_kit::relative(from + (to - from) * delta)),
     )
     .into_any_element()
@@ -143,7 +186,7 @@ pub(super) fn shimmer(
 const SPINNER_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>"#;
 
 pub(super) fn spinner(
-    _id: impl Into<gpui_kit::ElementId>,
+    id: impl Into<gpui_kit::ElementId>,
     size: f32,
     color: u32,
 ) -> gpui_kit::AnyElement {
@@ -152,10 +195,9 @@ pub(super) fn spinner(
         return glyph.into_any_element();
     }
     glyph
-        .with_timed_transformation(gpui_kit::TimedTransformation::rotation(
-            Duration::from_secs(1),
-            gpui_kit::Transformation::default(),
-        ))
+        .with_animation(id, Animation::new(Duration::from_millis(240)), |el, delta| {
+            el.opacity(0.4 + 0.6 * delta)
+        })
         .into_any_element()
 }
 

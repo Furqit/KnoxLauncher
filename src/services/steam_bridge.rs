@@ -54,7 +54,7 @@ pub fn running() -> bool {
 }
 
 #[must_use]
-pub fn steam_lib_dir(install: &Install) -> Option<PathBuf> {
+pub fn native_lib_dir(install: &Install) -> Option<PathBuf> {
     let candidates = match install.platform {
         Platform::Linux => vec![
             install.game_dir.join("natives/libsteam_api.so"),

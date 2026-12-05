@@ -41,7 +41,7 @@ impl KnoxApp {
         }
         let settings = self.session.settings.clone();
         let mods_root = self.session.install.as_ref().map(|install| install.cache_dir.join("mods"));
-        let steam_lib = self.session.install.as_ref().and_then(crate::steam_bridge::steam_lib_dir);
+        let steam_lib = self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
         let progress = Arc::new(Mutex::new((0u64, 0u64)));
         let stage = Arc::new(Mutex::new(None::<String>));
         let finished = Arc::new(AtomicBool::new(false));
@@ -70,7 +70,6 @@ impl KnoxApp {
         });
         self.download_open = false;
         self.downloads_open = true;
-        self.busy = None;
         cx.notify();
 
         let worker_progress = progress.clone();
@@ -390,7 +389,7 @@ impl KnoxApp {
         }
     }
 
-    pub(super) fn render_download_dialog(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_download_dialog(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let download = self.download.as_ref().expect("download");
         let pct = percent(download.done, download.total);
         let found = self.browse_items.iter().find(|item| item.id == download.id).cloned();
@@ -716,101 +715,77 @@ impl KnoxApp {
             );
         }
 
-        div()
-            .id("download-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.download_open = false;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("download-dialog")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(720.))
-                    .max_h(px(760.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(cover)
-                    .child(body)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .px_6()
-                            .py_3()
-                            .bg(rgb(SIDEBAR))
-                            .border_t_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                sans(div(), 11.)
-                                    .id("download-cancel")
-                                    .tag(|| "download-cancel".to_string())
-                                    .interactive()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(RUST_DIM))
-                                    .text_color(rgb(0xffdad7))
-                                    .hover(hover_dim)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if cancel_flag.load(Ordering::SeqCst) {
-                                            return;
-                                        }
-                                        cancel_flag.store(true, Ordering::SeqCst);
-                                        let _ = std::fs::write(&cancel_path, b"cancel");
-                                        if let Some(download) = this.download.as_mut() {
-                                            download.stage = Some("Cancelling...".to_owned());
-                                        }
-                                        this.message("Cancelling download", cx);
-                                        cx.notify();
-                                    }))
-                                    .child(icon(div(), 14.).child("close"))
-                                    .child("Cancel download"),
-                            )
-                            .child(
-                                sans(div(), 11.)
-                                    .id("download-background")
-                                    .tag(|| "download-background".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(RULE))
-                                    .text_color(rgb(TEXT))
-                                    .hover(|el| el.bg(rgb(CARD_2)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.download_open = false;
-                                        cx.notify();
-                                    }))
-                                    .child("Run in background"),
-                            ),
-                    ),
-            )
+        let focus = self.dialog_focus.clone().expect("dialog focus");
+        modal(
+            "download",
+            720.,
+            None,
+            &focus,
+            cx.listener(|this, _, _, cx| {
+                this.download_open = false;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog.max_h(px(760.)).child(cover).child(body).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_6()
+                        .py_3()
+                        .bg(rgb(SIDEBAR))
+                        .border_t_1()
+                        .border_color(rgb(RULE))
+                        .child(
+                            sans(div(), 11.)
+                                .id("download-cancel")
+                                .tag(|| "download-cancel".to_string())
+                                .interactive()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .bg(rgb(RUST_DIM))
+                                .text_color(rgb(0xffdad7))
+                                .hover(hover_dim)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if cancel_flag.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    cancel_flag.store(true, Ordering::SeqCst);
+                                    let _ = std::fs::write(&cancel_path, b"cancel");
+                                    if let Some(download) = this.download.as_mut() {
+                                        download.stage = Some("Cancelling...".to_owned());
+                                    }
+                                    this.message("Cancelling download", cx);
+                                    cx.notify();
+                                }))
+                                .child(icon(div(), 14.).child("close"))
+                                .child("Cancel download"),
+                        )
+                        .child(
+                            sans(div(), 11.)
+                                .id("download-background")
+                                .tag(|| "download-background".to_string())
+                                .interactive()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(TEXT))
+                                .hover(|el| el.bg(rgb(CARD_2)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.download_open = false;
+                                    cx.notify();
+                                }))
+                                .child("Run in background"),
+                        ),
+                )
+            },
+        )
     }
 }

@@ -28,7 +28,7 @@ impl KnoxApp {
     }
 
     pub(super) fn do_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = self.session.install.as_ref().map(store_dir) else {
+        let Some(store) = self.session.install.as_ref().map(runtime_dir) else {
             self.message("No install found", cx);
             return;
         };
@@ -56,22 +56,31 @@ impl KnoxApp {
     }
 
     pub(super) fn open_mod_detail(&mut self, id: String, cx: &mut Context<Self>) {
-        let size = self
-            .session
-            .mods
-            .iter()
-            .find(|item| item.id == id)
-            .map_or(0, |item| dir_size(&item.dir));
-        self.detail_disk = Some((id.clone(), size));
-        self.detail = Some(id);
+        let dir = self.session.mods.iter().find(|item| item.id == id).map(|item| item.dir.clone());
+        self.detail_disk = Some((id.clone(), None));
+        self.detail = Some(id.clone());
         cx.notify();
+        if let Some(dir) = dir {
+            cx.spawn(async move |this, cx| {
+                let size = cx.background_executor().spawn(async move { dir_size(&dir) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    let current =
+                        this.detail_disk.as_ref().is_some_and(|(current, _)| current == &id);
+                    if current {
+                        this.detail_disk = Some((id, Some(size)));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     pub(super) fn render_detail(
         &self,
         item: &InstalledMod,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui_kit::AnyElement {
         let enabled = is_enabled(self.session.list.as_ref(), &item.id);
         let toggle_id = item.id.clone();
         let title = if item.name.is_empty() { item.id.clone() } else { item.name.clone() };
@@ -107,7 +116,7 @@ impl KnoxApp {
             |path| img(path).w_full().h(px(220.)).object_fit(ObjectFit::Cover).into_any_element(),
         );
         let disk =
-            self.detail_disk.as_ref().filter(|(id, _)| id == &item.id).map_or(0, |(_, size)| *size);
+            self.detail_disk.as_ref().filter(|(id, _)| id == &item.id).and_then(|(_, size)| *size);
 
         let mut tags = div().flex().items_center().gap_2().child(
             mono(div(), 9.)
@@ -202,7 +211,7 @@ impl KnoxApp {
         for (label, value) in [
             ("Author", author.clone()),
             ("Mod ID", item.id.clone()),
-            ("Disk size", size_text(disk)),
+            ("Disk size", disk.map_or_else(|| "Calculating...".to_owned(), size_text)),
             (
                 "Source",
                 match workshop_link {
@@ -378,129 +387,104 @@ impl KnoxApp {
                     .child(sans(div(), 13.).text_color(rgb(MUTED)).child(description)),
             );
 
-        div()
-            .id("detail-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.detail = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("mod-detail")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(960.))
-                    .max_w(gpui_kit::relative(0.92))
-                    .h(px(680.))
-                    .max_h(gpui_kit::relative(0.92))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(div().flex().flex_1().min_h_0().child(left).child(right))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_6()
-                            .py_3()
-                            .bg(rgb(SIDEBAR))
-                            .border_t_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                sans(div(), 11.)
-                                    .id("detail-uninstall")
-                                    .tag(|| "detail-uninstall".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(RUST))
-                                    .text_color(rgb(RUST))
-                                    .hover(hover_surface)
-                                    .on_click(cx.listener({
-                                        let remove_dir = remove_dir.clone();
-                                        let remove_key = remove_key.clone();
-                                        let remove_name = remove_name.clone();
-                                        move |this, _, _, cx| {
-                                            let local = if workshop_link.is_some() {
-                                                None
-                                            } else {
-                                                Some(remove_dir.clone())
-                                            };
-                                            this.confirm_uninstall(
-                                                remove_key.clone(),
-                                                &remove_name,
-                                                local,
-                                                "Mod removed",
-                                                "Uninstall failed",
-                                                true,
-                                                cx,
-                                            );
-                                        }
-                                    }))
-                                    .child("Uninstall"),
-                            )
-                            .child(
-                                sans(div(), 11.)
-                                    .id("detail-toggle")
-                                    .tag(|| "detail-toggle".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(RULE))
-                                    .text_color(rgb(TEXT))
-                                    .hover(|el| el.bg(rgb(CARD_2)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let current =
-                                            is_enabled(this.session.list.as_ref(), &toggle_id);
-                                        match this.session.toggle(&toggle_id, !current) {
-                                            Ok(()) => this.message("Updated the active set", cx),
-                                            Err(error) => this.fail("Toggle failed", &error, cx),
-                                        }
-                                    }))
-                                    .child(if enabled { "Disable" } else { "Enable" }),
-                            )
-                            .child(
-                                sans(div(), 11.)
-                                    .id("detail-done")
-                                    .tag(|| "detail-done".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(BLUE))
-                                    .text_color(rgb(INK))
-                                    .hover(hover_dim)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.detail = None;
-                                        cx.notify();
-                                    }))
-                                    .child("Done"),
-                            ),
-                    ),
-            )
+        let focus = self.dialog_focus.clone().expect("dialog focus");
+        modal(
+            "detail",
+            960.,
+            Some(680.),
+            &focus,
+            cx.listener(|this, _, _, cx| {
+                this.detail = None;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog.child(div().flex().flex_1().min_h_0().child(left).child(right)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .px_6()
+                        .py_3()
+                        .bg(rgb(SIDEBAR))
+                        .border_t_1()
+                        .border_color(rgb(RULE))
+                        .child(
+                            sans(div(), 11.)
+                                .id("detail-uninstall")
+                                .tag(|| "detail-uninstall".to_string())
+                                .interactive()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RUST))
+                                .text_color(rgb(RUST))
+                                .hover(hover_surface)
+                                .on_click(cx.listener({
+                                    let remove_dir = remove_dir.clone();
+                                    let remove_key = remove_key.clone();
+                                    let remove_name = remove_name.clone();
+                                    move |this, _, _, cx| {
+                                        let local = if workshop_link.is_some() {
+                                            None
+                                        } else {
+                                            Some(remove_dir.clone())
+                                        };
+                                        this.confirm_uninstall(
+                                            remove_key.clone(),
+                                            &remove_name,
+                                            local,
+                                            "Mod removed",
+                                            "Uninstall failed",
+                                            true,
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Uninstall"),
+                        )
+                        .child(
+                            sans(div(), 11.)
+                                .id("detail-toggle")
+                                .tag(|| "detail-toggle".to_string())
+                                .interactive()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(TEXT))
+                                .hover(|el| el.bg(rgb(CARD_2)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let current =
+                                        is_enabled(this.session.list.as_ref(), &toggle_id);
+                                    match this.session.toggle(&toggle_id, !current) {
+                                        Ok(()) => this.message("Updated the active set", cx),
+                                        Err(error) => this.fail("Toggle failed", &error, cx),
+                                    }
+                                }))
+                                .child(if enabled { "Disable" } else { "Enable" }),
+                        )
+                        .child(
+                            sans(div(), 11.)
+                                .id("detail-done")
+                                .tag(|| "detail-done".to_string())
+                                .interactive()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .bg(rgb(BLUE))
+                                .text_color(rgb(INK))
+                                .hover(hover_dim)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.detail = None;
+                                    cx.notify();
+                                }))
+                                .child("Done"),
+                        ),
+                )
+            },
+        )
     }
 }

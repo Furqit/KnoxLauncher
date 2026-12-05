@@ -17,8 +17,6 @@ pub struct InstalledMod {
     pub incompatible: Vec<String>,
     pub load_after: Vec<String>,
     pub load_before: Vec<String>,
-    pub version_min: Option<String>,
-    pub version_max: Option<String>,
     pub author: Option<String>,
     pub description: Option<String>,
     pub version: Option<String>,
@@ -279,8 +277,6 @@ fn load_mod(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
         incompatible: list_field(&fields, "incompatible"),
         load_after: list_field(&fields, "loadmodafter"),
         load_before: list_field(&fields, "loadmodbefore"),
-        version_min: optional_field(&fields, "versionmin"),
-        version_max: optional_field(&fields, "versionmax"),
         author: optional_field(&fields, "author"),
         description: optional_field(&fields, "description").map(|text| plain_text(&text)),
         version: optional_field(&fields, "modversion")

@@ -5,7 +5,7 @@ use super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn refresh_mod_updates(&mut self, cx: &mut Context<Self>) {
-        if self.mod_updates_checked {
+        if self.mod_updates_checked || self.mod_updates_failed {
             return;
         }
         self.mod_updates_checked = true;
@@ -29,28 +29,59 @@ impl KnoxApp {
                 if this.mod_updates_seq != seq {
                     return;
                 }
-                if let Ok(items) = details {
-                    this.mod_updates.clear();
-                    this.mod_subscribers.clear();
-                    this.mod_tags.clear();
-                    let times = workshop::installed_times();
-                    for item in items {
-                        if this.workshop_updated(&item, &times) {
-                            this.mod_updates.insert(item.id.clone());
+                match details {
+                    Ok(items) => {
+                        this.mod_updates.clear();
+                        this.mod_subscribers.clear();
+                        this.mod_tags.clear();
+                        let times = workshop::installed_times();
+                        for item in items {
+                            if this.workshop_updated(&item, &times) {
+                                this.mod_updates.insert(item.id.clone());
+                            }
+                            this.mod_subscribers.insert(item.id.clone(), item.subscriptions);
+                            this.mod_tags.insert(item.id.clone(), item.tags.clone());
                         }
-                        this.mod_subscribers.insert(item.id.clone(), item.subscriptions);
-                        this.mod_tags.insert(item.id.clone(), item.tags.clone());
+                        cx.notify();
                     }
-                    cx.notify();
+                    Err(_) => {
+                        this.mod_updates_checked = false;
+                        this.mod_updates_failed = true;
+                    }
                 }
+                this.mod_generation = this.mod_generation.wrapping_add(1);
+                cx.notify();
             });
         })
         .detach();
     }
 
     pub(in crate::ui) fn refresh_mod_caches(&mut self) {
+        self.mod_generation = self.mod_generation.wrapping_add(1);
+        self.mod_view = None;
+        self.session_revision = self.session.revision;
+        self.enabled_ids = self
+            .session
+            .list
+            .as_ref()
+            .map(|list| list.mods.iter().cloned().collect())
+            .unwrap_or_default();
+        self.enabled_count = enabled_count(self.session.list.as_ref(), &self.session.mods);
+        self.mod_search.clear();
         self.mod_recent.clear();
         self.mod_covers.clear();
+        let by_id: std::collections::HashMap<&str, &InstalledMod> =
+            self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+        self.profile_jars.clear();
+        for profile in &self.session.profiles {
+            let jars = profile
+                .mods
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()))
+                .map(|item| item.jars.len())
+                .sum();
+            self.profile_jars.insert(profile.id.clone(), jars);
+        }
         for item in &self.session.mods {
             let stamp = std::fs::metadata(&item.dir)
                 .and_then(|meta| meta.modified())
@@ -58,6 +89,15 @@ impl KnoxApp {
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |elapsed| elapsed.as_secs());
             self.mod_recent.insert(item.id.clone(), stamp);
+            let search = format!(
+                "{} {} {} {}",
+                item.name,
+                item.id,
+                item.author.as_deref().unwrap_or_default(),
+                item.description.as_deref().unwrap_or_default()
+            )
+            .to_lowercase();
+            self.mod_search.insert(item.id.clone(), search);
             let cover = item
                 .workshop_id
                 .and_then(|workshop| workshop::preview_path(&workshop.to_string()))
@@ -69,6 +109,33 @@ impl KnoxApp {
         }
     }
 
+    pub(in crate::ui) fn sync_session_derived(&mut self) {
+        if self.session_revision == self.session.revision {
+            return;
+        }
+        self.session_revision = self.session.revision;
+        self.mod_view = None;
+        self.enabled_ids = self
+            .session
+            .list
+            .as_ref()
+            .map(|list| list.mods.iter().cloned().collect())
+            .unwrap_or_default();
+        self.enabled_count = enabled_count(self.session.list.as_ref(), &self.session.mods);
+        let by_id: std::collections::HashMap<&str, &InstalledMod> =
+            self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+        self.profile_jars.clear();
+        for profile in &self.session.profiles {
+            let jars = profile
+                .mods
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()))
+                .map(|item| item.jars.len())
+                .sum();
+            self.profile_jars.insert(profile.id.clone(), jars);
+        }
+    }
+
     pub(in crate::ui) fn render_mods(
         &mut self,
         window: &mut Window,
@@ -77,105 +144,141 @@ impl KnoxApp {
         if !self.mod_updates_checked {
             self.refresh_mod_updates(cx);
         }
-        let status = self.mod_status;
-        let source = self.source;
-        let mod_type = self.mod_type;
-        let query = self
-            .mod_input
-            .as_ref()
-            .map(|input| input.read(cx).value().trim().to_lowercase())
-            .unwrap_or_default();
-        let show_disabled = self.mod_show_disabled;
-        let jar_filter = self.mod_jar;
-        let config_filter = self.mod_config;
-        let config_ids: Vec<String> = self
-            .config_mods
-            .as_ref()
-            .map(|settings| settings.options.iter().map(|option| option.mod_id.clone()).collect())
-            .unwrap_or_default();
-        let enabled_ids: std::collections::HashSet<&str> = self
-            .session
-            .list
-            .as_ref()
-            .map(|list| list.mods.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        let by_id: std::collections::HashMap<&str, &InstalledMod> =
-            self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
-        let keeps = |item: &InstalledMod| {
-            mod_type.keeps(item)
-                && source.keeps(item)
-                && status.keeps(enabled_ids.contains(item.id.as_str()))
-                && (show_disabled || enabled_ids.contains(item.id.as_str()))
-                && jar_filter.is_none_or(|want| !item.jars.is_empty() == want)
-                && config_filter
-                    .is_none_or(|want| config_ids.iter().any(|id| id == &item.id) == want)
-                && (self.mod_categories.is_empty()
-                    || item.workshop_id.is_some_and(|id| {
-                        self.mod_tags.get(&id.to_string()).is_some_and(|tags| {
-                            tags.iter().any(|tag| {
-                                self.mod_categories
-                                    .iter()
-                                    .any(|category| tag.eq_ignore_ascii_case(category))
-                            })
-                        })
-                    }))
-                && (!self.mod_updates_only
-                    || item
-                        .workshop_id
-                        .is_some_and(|id| self.mod_updates.contains(&id.to_string())))
-                && (query.is_empty()
-                    || item.name.to_lowercase().contains(&query)
-                    || item.id.to_lowercase().contains(&query)
-                    || item
-                        .author
-                        .as_ref()
-                        .is_some_and(|author| author.to_lowercase().contains(&query))
-                    || item
-                        .description
-                        .as_ref()
-                        .is_some_and(|text| text.to_lowercase().contains(&query)))
+        let filters = &self.mod_filters;
+        let status = filters.status;
+        let source = filters.source;
+        let mod_type = filters.loader;
+        let query = self.mod_query.clone();
+        let show_disabled = filters.show_disabled;
+        let jar_filter = filters.jar;
+        let config_filter = filters.config;
+        let key = ModViewKey {
+            query: query.clone(),
+            sort: self.mod_sort,
+            status,
+            source,
+            loader: mod_type,
+            categories: filters.categories.clone(),
+            updates_only: filters.updates_only,
+            jar: jar_filter,
+            config: config_filter,
+            show_disabled,
+            profile_only: self.mod_profile_only,
+            generation: self.mod_generation,
         };
-
-        let mut enabled_items: Vec<&InstalledMod> = self
-            .session
-            .list
-            .as_ref()
-            .map(|list| {
-                list.mods
-                    .iter()
-                    .filter_map(|id| by_id.get(id.as_str()).copied())
-                    .filter(|item| keeps(item))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut disabled_items: Vec<&InstalledMod> = self
-            .session
-            .mods
-            .iter()
-            .filter(|item| !enabled_ids.contains(item.id.as_str()) && keeps(item))
-            .collect();
-        disabled_items.sort_by(|left, right| left.id.cmp(&right.id));
-
-        match self.mod_sort {
-            ModSort::Name => {
-                enabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
-                disabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
+        let cached = self.mod_view.as_ref().is_some_and(|(existing, _)| existing == &key);
+        let ordered: Vec<String> = if cached {
+            match self.mod_view.take() {
+                Some((existing, ids)) => {
+                    self.mod_view = Some((existing, ids.clone()));
+                    ids
+                }
+                None => Vec::new(),
             }
-            ModSort::Recent => {
-                let stamp =
-                    |item: &InstalledMod| self.mod_recent.get(&item.id).copied().unwrap_or(0);
-                enabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
-                disabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
+        } else {
+            let config_ids: Vec<String> = self
+                .config_mods
+                .as_ref()
+                .map(|settings| {
+                    settings.options.iter().map(|option| option.mod_id.clone()).collect()
+                })
+                .unwrap_or_default();
+            let enabled_ids = &self.enabled_ids;
+            let by_id: std::collections::HashMap<&str, &InstalledMod> =
+                self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+            let profile_mods: Option<std::collections::HashSet<&str>> = self
+                .session
+                .active_profile()
+                .map(|profile| profile.mods.iter().map(String::as_str).collect());
+            let profile_only = self.mod_profile_only;
+            let updates_only = filters.updates_only;
+            let categories = filters.categories.clone();
+            let tags = &self.mod_tags;
+            let updates = &self.mod_updates;
+            let search = &self.mod_search;
+            let keeps = |item: &InstalledMod| {
+                mod_type.keeps(item)
+                    && (!profile_only
+                        || profile_mods.as_ref().is_none_or(|mods| mods.contains(item.id.as_str())))
+                    && source.keeps(item)
+                    && status.keeps(enabled_ids.contains(item.id.as_str()))
+                    && (show_disabled || enabled_ids.contains(item.id.as_str()))
+                    && jar_filter.is_none_or(|want| !item.jars.is_empty() == want)
+                    && config_filter
+                        .is_none_or(|want| config_ids.iter().any(|id| id == &item.id) == want)
+                    && (categories.is_empty()
+                        || item.workshop_id.is_some_and(|id| {
+                            tags.get(&id.to_string()).is_some_and(|tags| {
+                                tags.iter().any(|tag| {
+                                    categories
+                                        .iter()
+                                        .any(|category| tag.eq_ignore_ascii_case(category))
+                                })
+                            })
+                        }))
+                    && (!updates_only
+                        || item.workshop_id.is_some_and(|id| updates.contains(&id.to_string())))
+                    && (query.is_empty()
+                        || search.get(&item.id).is_some_and(|text| text.contains(&query)))
+            };
+
+            let mut enabled_items: Vec<&InstalledMod> = self
+                .session
+                .list
+                .as_ref()
+                .map(|list| {
+                    list.mods
+                        .iter()
+                        .filter_map(|id| by_id.get(id.as_str()).copied())
+                        .filter(|item| keeps(item))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut disabled_items: Vec<&InstalledMod> = self
+                .session
+                .mods
+                .iter()
+                .filter(|item| !enabled_ids.contains(item.id.as_str()) && keeps(item))
+                .collect();
+            disabled_items.sort_by(|left, right| left.id.cmp(&right.id));
+
+            match self.mod_sort {
+                ModSort::Name => {
+                    enabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
+                    disabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
+                }
+                ModSort::Recent => {
+                    let recent = &self.mod_recent;
+                    let stamp = |item: &InstalledMod| recent.get(&item.id).copied().unwrap_or(0);
+                    enabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
+                    disabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
+                }
+                ModSort::LoadOrder => {}
             }
-            ModSort::LoadOrder | ModSort::EnabledFirst => {}
+
+            let ids: Vec<String> = enabled_items
+                .iter()
+                .map(|item| item.id.clone())
+                .chain(disabled_items.iter().map(|item| item.id.clone()))
+                .collect();
+            self.mod_view = Some((key, ids.clone()));
+            ids
+        };
+        self.mod_visible.clone_from(&ordered);
+        let visible = self.mod_visible.clone();
+        if self
+            .mod_focus
+            .as_deref()
+            .is_none_or(|id| !visible.iter().any(|entry| entry.as_str() == id))
+        {
+            self.mod_focus = visible.first().cloned();
         }
-
-        self.mod_visible = enabled_items
-            .iter()
-            .map(|item| item.id.clone())
-            .chain(disabled_items.iter().map(|item| item.id.clone()))
-            .collect();
-        let active_filters = ModFilters::from_applied(self).active_count();
+        for id in &visible {
+            if !self.mod_handles.contains_key(id) {
+                self.mod_handles.insert(id.clone(), cx.focus_handle());
+            }
+        }
+        let active_filters = self.mod_filters.active_count();
 
         let mut page = div().w_full().flex().flex_col().gap_5();
 
@@ -191,10 +294,10 @@ impl KnoxApp {
                     return;
                 }
                 let open = this.filters_open;
-                if !open {
-                    this.mod_pending = ModFilters::from_applied(this);
-                }
                 this.dismiss_menus(cx);
+                if !open {
+                    this.mod_pending = Some(this.mod_filters.clone());
+                }
                 this.filters_open = !open;
                 cx.notify();
             },
@@ -222,6 +325,7 @@ impl KnoxApp {
                     }),
                 ))
                 .child(filters_button)
+                .child(self.mod_scope_button(cx))
         } else {
             self.render_mod_selection_bar(cx)
         });
@@ -269,57 +373,92 @@ impl KnoxApp {
             return page;
         }
 
-        if enabled_items.is_empty() && disabled_items.is_empty() {
-            page = page.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_6()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(sans(div(), 13.).text_color(rgb(MUTED)).child(
-                        if self.session.install.is_none() {
-                            "No Project Zomboid install found."
-                        } else {
-                            "No mods match these filters."
-                        },
-                    ))
-                    .child(
-                        sans(div(), 11.)
-                            .id("mods-empty-reset")
-                            .tag(|| "mods-empty-reset".to_string())
-                            .interactive()
-                            .text_color(rgb(ACCENT))
-                            .hover(hover_text)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(input) = this.mod_input.as_ref() {
-                                    input.update(cx, |state, cx| {
-                                        state.set_value("", window, cx);
-                                    });
-                                }
-                                this.mod_pending = ModFilters::default();
-                                this.apply_mod_filters(cx);
-                            }))
-                            .child("Reset filters"),
-                    ),
-            );
+        let profile_empty = self.mod_profile_only && self.session.active_profile().is_some();
+
+        if ordered.is_empty() {
+            let mut empty = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_6()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(RULE))
+                .child(sans(div(), 13.).text_color(rgb(MUTED)).child(
+                    if self.session.install.is_none() {
+                        "No Project Zomboid install found."
+                    } else if profile_empty {
+                        "This profile has no mods yet."
+                    } else {
+                        "No mods match these filters."
+                    },
+                ))
+                .child(sans(div(), 11.).text_color(rgb(MUTED)).child(if profile_empty {
+                    "Use All installed to add mods from your library."
+                } else {
+                    "Results are cached, so the last search opens instantly next time."
+                }));
+            if profile_empty {
+                empty = empty.child(
+                    sans(div(), 11.)
+                        .id("mods-empty-show-all")
+                        .tag(|| "mods-empty-show-all".to_string())
+                        .interactive()
+                        .text_color(rgb(ACCENT))
+                        .hover(hover_text)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mod_profile_only = false;
+                            cx.notify();
+                        }))
+                        .child("Show all installed"),
+                );
+            } else {
+                empty = empty.child(
+                    sans(div(), 11.)
+                        .id("mods-empty-reset")
+                        .tag(|| "mods-empty-reset".to_string())
+                        .interactive()
+                        .text_color(rgb(ACCENT))
+                        .hover(hover_text)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(input) = this.mod_input.as_ref() {
+                                input.update(cx, |state, cx| {
+                                    state.set_value("", window, cx);
+                                });
+                            }
+                            this.mod_pending = Some(ModFilters::default());
+                            this.apply_mod_filters(cx);
+                        }))
+                        .child("Reset filters"),
+                );
+            }
+            page = page.child(empty);
         } else {
+            let by_id: std::collections::HashMap<&str, &InstalledMod> =
+                self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+            let order_by_id: std::collections::HashMap<&str, usize> = self
+                .session
+                .list
+                .as_ref()
+                .map(|list| {
+                    list.mods.iter().enumerate().map(|(index, id)| (id.as_str(), index)).collect()
+                })
+                .unwrap_or_default();
+            let enabled_ids = &self.enabled_ids;
             let mut grid = div().grid().grid_cols(grid_columns(window)).gap_4();
             let mut index = 0usize;
-            for item in &enabled_items {
-                let order = self
-                    .session
-                    .list
-                    .as_ref()
-                    .and_then(|list| list.mods.iter().position(|id| id == &item.id));
+            for id in &ordered {
+                let Some(item) = by_id.get(id.as_str()) else {
+                    continue;
+                };
+                let enabled = enabled_ids.contains(id.as_str());
+                let order = if enabled { order_by_id.get(id.as_str()).copied() } else { None };
                 index += 1;
-                grid = grid.child(self.render_mod_card_new(item, true, order, index, cx));
-            }
-            for item in &disabled_items {
-                index += 1;
-                grid = grid.child(self.render_mod_card_new(item, false, None, index, cx));
+                let tabbable = self.mod_focus.as_deref() == Some(item.id.as_str());
+                let focus = self.mod_handles.get(&item.id).cloned().expect("mod card focus");
+                grid = grid.child(
+                    self.render_mod_card_new(item, enabled, order, index, &focus, tabbable, cx),
+                );
             }
             page = page
                 .child(surface_in(format!("grid-mods-{}", self.grid_generation), 180, 6., grid))
@@ -364,6 +503,34 @@ impl KnoxApp {
             );
         }
         page
+    }
+
+    fn mod_scope_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = if self.mod_profile_only { "This profile" } else { "All installed" };
+        let key = format!("mods-scope:{label}");
+        div()
+            .id("mods-scope")
+            .tag(move || key.clone())
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .interactive()
+            .flex()
+            .items_center()
+            .h(px(38.))
+            .flex_shrink_0()
+            .px_3()
+            .py_2()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(if self.mod_profile_only { BLUE } else { RULE }))
+            .bg(rgb(CARD))
+            .text_color(rgb(if self.mod_profile_only { TEXT } else { MUTED }))
+            .hover(hover_surface)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.mod_profile_only = !this.mod_profile_only;
+                cx.notify();
+            }))
+            .child(sans(div(), 11.).child(label))
     }
 
     fn render_mod_selection_bar(&self, cx: &mut Context<Self>) -> Div {

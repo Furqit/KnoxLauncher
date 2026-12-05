@@ -1,7 +1,10 @@
 use super::super::*;
 
 impl KnoxApp {
-    pub(in crate::ui) fn render_blocked_dialog(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(in crate::ui) fn render_blocked_dialog(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let mut current = Vec::new();
         for issue in &self.session.report.issues {
             if issue.severity == Severity::Block {
@@ -182,37 +185,19 @@ impl KnoxApp {
             );
         }
 
-        div()
-            .id("blocked-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+        let focus = self.dialog_focus.clone().expect("dialog focus");
+        modal(
+            "blocked",
+            640.,
+            None,
+            &focus,
+            cx.listener(|this, _, _, cx| {
                 this.blocked_dialog = false;
-                cx.stop_propagation();
                 cx.notify();
-            }))
-            .child(
-                div()
-                    .id("blocked-dialog")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(640.))
+            }),
+            move |dialog| {
+                dialog
                     .max_h(px(620.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
                     .child(
                         div()
                             .flex()
@@ -370,8 +355,9 @@ impl KnoxApp {
                                             .child("Launch anyway"),
                                     ),
                             ),
-                    ),
-            )
+                    )
+            },
+        )
     }
 
     pub(in crate::ui) fn blocked_row(

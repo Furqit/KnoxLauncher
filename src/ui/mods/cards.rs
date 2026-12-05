@@ -1,12 +1,15 @@
 use super::super::*;
 
 impl KnoxApp {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::ui) fn render_mod_card_new(
         &self,
         item: &InstalledMod,
         enabled: bool,
         order: Option<usize>,
         index: usize,
+        focus: &FocusHandle,
+        tabbable: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = item.id.clone();
@@ -29,7 +32,7 @@ impl KnoxApp {
             .as_ref()
             .is_some_and(|settings| settings.options.iter().any(|option| option.mod_id == item.id));
         let config_id = id.clone();
-        let mut cover = card_cover(preview, &item.name, 40., 0x78162466);
+        let mut cover = card_cover(preview, &item.name, 40., 0x78162466, false);
         cover = cover.child(
             div()
                 .absolute()
@@ -112,9 +115,50 @@ impl KnoxApp {
                 move || key
             })
             .role(gpui_kit::Role::Button)
-            .aria_label(if selected { "Selected mod" } else { "Open mod details" })
+            .aria_label(format!(
+                "{} mod {}",
+                if selected { "Selected" } else { "Open details" },
+                item.name
+            ))
+            .aria_selected(selected)
+            .track_focus(focus)
             .interactive()
+            .tab_stop(tabbable)
+            .on_key_down(cx.listener({
+                let key_id = id.clone();
+                move |this, event: &KeyDownEvent, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if !matches!(key, "left" | "right" | "up" | "down") {
+                        return;
+                    }
+                    let Some(current) =
+                        this.mod_visible.iter().position(|entry| entry.as_str() == key_id.as_str())
+                    else {
+                        return;
+                    };
+                    let len = this.mod_visible.len();
+                    let step = grid_columns(window) as usize;
+                    let next = match key {
+                        "left" => current.checked_sub(1),
+                        "right" => (current + 1 < len).then_some(current + 1),
+                        "up" => current.checked_sub(step),
+                        "down" => (current + step < len).then_some(current + step),
+                        _ => None,
+                    };
+                    let Some(next) = next else {
+                        return;
+                    };
+                    let target = this.mod_visible[next].clone();
+                    this.mod_focus = Some(target.clone());
+                    if let Some(handle) = this.mod_handles.get(&target) {
+                        window.focus(handle, cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                this.mod_focus = Some(detail_id.clone());
                 if event.modifiers().shift || !this.mod_selected.is_empty() {
                     this.toggle_mod_selected(&detail_id, cx);
                 } else {
@@ -389,9 +433,7 @@ impl KnoxApp {
                     false,
                     move |_, _, _| {
                         if let Some(id) = workshop {
-                            open_with_desktop(std::path::Path::new(&workshop::page_url(
-                                &id.to_string(),
-                            )));
+                            workshop::open_external(&workshop::page_url(&id.to_string()));
                         }
                     },
                 ))

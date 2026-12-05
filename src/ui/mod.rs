@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::activefile::ActiveList;
 use crate::app::Session;
-use crate::model::{Install, InstallSource, LoaderKind, Platform};
+use crate::model::{Install, InstallSource, LoaderKind, Platform, TargetKind};
 use crate::mods::InstalledMod;
 use crate::steamcmd;
 use crate::update;
@@ -20,8 +20,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::{
     Animation, AnimationExt as _, ClipboardItem, Context, Div, FocusHandle, FontWeight,
     KeyDownEvent, MouseButton, ObjectFit, Render, Stateful, Window, deferred, div, ease_in_out,
-    ease_out_quint, img, linear_color_stop, linear_gradient, prelude::*, pulsating_between, px,
-    rgb, rgba,
+    ease_out_quint, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba,
 };
 
 mod browse;
@@ -77,6 +76,22 @@ struct ModFilters {
     jar: Option<bool>,
     config: Option<bool>,
     show_disabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModViewKey {
+    query: String,
+    sort: ModSort,
+    status: ModStatus,
+    source: ModSource,
+    loader: ModType,
+    categories: Vec<&'static str>,
+    updates_only: bool,
+    jar: Option<bool>,
+    config: Option<bool>,
+    show_disabled: bool,
+    profile_only: bool,
+    generation: u64,
 }
 
 impl Default for ModFilters {
@@ -152,18 +167,16 @@ impl ModSource {
 enum ModSort {
     LoadOrder,
     Name,
-    EnabledFirst,
     Recent,
 }
 
 impl ModSort {
-    const ALL: [Self; 4] = [Self::LoadOrder, Self::Name, Self::EnabledFirst, Self::Recent];
+    const ALL: [Self; 3] = [Self::LoadOrder, Self::Name, Self::Recent];
 
     fn label(self) -> &'static str {
         match self {
             Self::LoadOrder => "Load order",
             Self::Name => "Name (A-Z)",
-            Self::EnabledFirst => "Enabled first",
             Self::Recent => "Recently updated",
         }
     }
@@ -173,21 +186,18 @@ impl ModSort {
 enum ModType {
     Any,
     Vanilla,
-    Jar,
     ZombieBuddy,
     Avrix,
     Leaf,
 }
 
 impl ModType {
-    const ALL: [Self; 6] =
-        [Self::Any, Self::Vanilla, Self::Jar, Self::ZombieBuddy, Self::Avrix, Self::Leaf];
+    const ALL: [Self; 5] = [Self::Any, Self::Vanilla, Self::ZombieBuddy, Self::Avrix, Self::Leaf];
 
     fn label(self) -> &'static str {
         match self {
             Self::Any => "Any loader",
             Self::Vanilla => "Vanilla",
-            Self::Jar => "Jar",
             Self::ZombieBuddy => "ZombieBuddy",
             Self::Avrix => "Avrix",
             Self::Leaf => "Leaf",
@@ -198,7 +208,6 @@ impl ModType {
         match self {
             Self::Any => true,
             Self::Vanilla => item.loader == LoaderKind::Vanilla,
-            Self::Jar => !item.jars.is_empty(),
             Self::ZombieBuddy => item.loader == LoaderKind::ZombieBuddy,
             Self::Avrix => item.loader == LoaderKind::Avrix,
             Self::Leaf => item.loader == LoaderKind::Leaf,
@@ -306,16 +315,27 @@ pub struct KnoxApp {
     toast: Option<Toast>,
     toast_seq: u64,
     screen: Screen,
-    mod_status: ModStatus,
-    source: ModSource,
-    mod_type: ModType,
+    mod_filters: ModFilters,
+    mod_pending: Option<ModFilters>,
     mod_row_menu: Option<String>,
     mod_selected: std::collections::HashSet<String>,
     mod_visible: Vec<String>,
+    mod_search: std::collections::HashMap<String, String>,
+    mod_query: String,
+    mod_view: Option<(ModViewKey, Vec<String>)>,
+    mod_generation: u64,
+    enabled_count: usize,
+    enabled_ids: std::collections::HashSet<String>,
+    profile_jars: std::collections::HashMap<String, usize>,
+    session_revision: u64,
+    mod_profile_only: bool,
     mod_sort: ModSort,
+    mod_focus: Option<String>,
+    mod_handles: std::collections::HashMap<String, FocusHandle>,
     detail: Option<String>,
-    detail_disk: Option<(String, u64)>,
+    detail_disk: Option<(String, Option<u64>)>,
     hovered: std::collections::HashSet<String>,
+    workshop_link_hover: Option<(usize, std::ops::Range<usize>)>,
     menu_guard: Option<Instant>,
     blocked_dialog: bool,
     blocked_rows: Vec<BlockedRow>,
@@ -340,21 +360,19 @@ pub struct KnoxApp {
     settings_cache_input: Option<gpui_kit::Entity<InputState>>,
     filters_open: bool,
     mod_sort_menu: bool,
-    mod_jar: Option<bool>,
-    mod_config: Option<bool>,
-    mod_show_disabled: bool,
-    browse_pending: BrowseFilters,
-    browse_categories: Vec<&'static str>,
+    browse_filters: BrowseFilters,
+    browse_pending: Option<BrowseFilters>,
     browse_stream: Vec<workshop::WorkshopItem>,
     browse_stream_page: u32,
+    browse_stream_first: u32,
     browse_stream_key: String,
-    mod_pending: ModFilters,
     browse_query: String,
     browse_search_seq: u64,
     browse_last_fetched: String,
     browse_generation: u64,
     browse_previews: std::collections::HashSet<String>,
     browse_images: std::collections::HashMap<String, PathBuf>,
+    browse_blocks: Vec<workshop_body::Block>,
     browse_detail_loading: Option<String>,
     browse_installed: std::collections::HashSet<String>,
     browse_updates: std::collections::HashSet<String>,
@@ -364,21 +382,13 @@ pub struct KnoxApp {
     browse_items: Vec<workshop::WorkshopItem>,
     browse_total: u64,
     browse_page: u32,
-    browse_category: Option<&'static str>,
-    browse_build: Option<&'static str>,
     browse_sort_open: bool,
     browse_prefetching: bool,
     browse_filters_open: bool,
-    browse_days: Option<u64>,
-    browse_bytecode: Option<bool>,
-    browse_compatible: bool,
-    browse_deps: bool,
-    browse_hide_installed: bool,
     browse_loading: bool,
     grid_generation: u64,
     scanning: bool,
     discovery_started: bool,
-    busy: Option<String>,
     profile_menu: bool,
     browse_open: Option<String>,
     mod_input: Option<gpui_kit::Entity<InputState>>,
@@ -402,13 +412,12 @@ pub struct KnoxApp {
     steamcmd_stage: String,
     detected_loaders: Vec<crate::loaders::DetectedLoader>,
     mod_recent: std::collections::HashMap<String, u64>,
-    mod_categories: Vec<&'static str>,
-    mod_updates_only: bool,
     mod_tags: std::collections::HashMap<String, Vec<String>>,
     mod_covers: std::collections::HashMap<String, PathBuf>,
     mod_updates: std::collections::HashSet<String>,
     mod_subscribers: std::collections::HashMap<String, u64>,
     mod_updates_checked: bool,
+    mod_updates_failed: bool,
     mod_updates_seq: u64,
     setup_step: u8,
     setup_progress: f32,

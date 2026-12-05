@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::io::{Cursor, Read as _};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 use crate::launch::LoaderFiles;
@@ -62,8 +62,8 @@ fn workshop_jar(item: &Path, kind: LoaderKind) -> Option<PathBuf> {
         .find_map(|prefix| loader_jar(&item.join(prefix).join(folder).join("libs"), kind))
 }
 
-fn manifest_version(bytes: &[u8]) -> Option<String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+fn manifest_version<R: Read + Seek>(reader: R) -> Option<String> {
+    let mut archive = zip::ZipArchive::new(reader).ok()?;
     let mut manifest = archive.by_name("META-INF/MANIFEST.MF").ok()?;
     let mut text = String::new();
     manifest.read_to_string(&mut text).ok()?;
@@ -87,9 +87,9 @@ fn manifest_version(bytes: &[u8]) -> Option<String> {
 }
 
 fn jar_version(path: &Path) -> String {
-    std::fs::read(path)
+    std::fs::File::open(path)
         .ok()
-        .and_then(|bytes| manifest_version(&bytes))
+        .and_then(manifest_version)
         .unwrap_or_else(|| UNKNOWN_VERSION.to_owned())
 }
 
