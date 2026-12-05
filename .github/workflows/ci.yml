@@ -51,6 +51,54 @@ jobs:
       - name: Release build
         run: cargo build --release --locked --features steam,x11 --bin knox-launcher --bin knox-steam
 
+  linux-package:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      KNOX_CONTAINER_RUNNER: docker
+      KNOX_UPDATE_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            inkscape imagemagick rpm squashfs-tools
+      - name: Install appimagetool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" \
+            | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Build Debian 12
+        run: ./scripts/build-linux-container.sh
+      - name: Package Linux
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          ./scripts/package-linux.sh target/debian12/release
+          ./scripts/package-appimage.sh target/debian12/release
+          ./scripts/package-arch.sh target/debian12/release
+      - name: Write checksums
+        run: |
+          cd dist
+          sha256sum *.deb *.rpm *.AppImage *.pkg.tar.zst > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-dev
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
   windows:
     runs-on: windows-latest
     steps:
@@ -68,3 +116,9 @@ jobs:
         env:
           MAKENSIS: /c/Program Files (x86)/NSIS/makensis.exe
         run: ./scripts/package-windows-installer.sh target/release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-dev
+          path: dist/*setup.exe
+          if-no-files-found: error
+          retention-days: 14
