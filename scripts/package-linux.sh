@@ -71,7 +71,7 @@ Requires: (libxkbcommon-x11 or libxkbcommon-x11-0)
 Requires: (libxcb or libxcb1)
 Requires: (mesa-libGL or libGL1)
 Requires: (mesa-libEGL or libEGL1)
-Requires: (mesa-libGLESv2 or libGLESv2)
+Requires: (libglvnd-gles or mesa-libGLESv2 or libGLESv2)
 
 %description
 Finds Project Zomboid installs, manages mod lists and profiles, edits
