@@ -235,7 +235,26 @@ fn description_image_allowed(url: &str) -> bool {
     if url.len() > 2048 {
         return false;
     }
-    url_host(url).is_some_and(|host| image_host_allowed(&host))
+    let Some(host) = url_host(url) else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    if host.parse::<std::net::IpAddr>().is_ok()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return false;
+    }
+    const WILDCARD_PRIVATE: [&str; 4] = ["nip.io", "sslip.io", "localtest.me", "traefik.me"];
+    !WILDCARD_PRIVATE.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+}
+
+fn description_hash(url: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[must_use]
@@ -243,11 +262,8 @@ pub fn description_image_path(url: &str) -> Option<PathBuf> {
     if !description_image_allowed(url) {
         return None;
     }
-    let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
-    let name = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     crate::settings::config_dir()
-        .map(|dir| dir.join("cache/description").join(format!("{name}.img")))
+        .map(|dir| dir.join("cache/description").join(format!("{}.img", description_hash(url))))
 }
 
 static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -301,6 +317,7 @@ fn fetch_image(url: &str) -> Result<Vec<u8>, WorkshopError> {
             .https_only(true)
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(30)))
+            .user_agent("Mozilla/5.0")
             .build()
             .call()
             .map_err(|error| WorkshopError::Request(error.to_string()))?;
@@ -356,7 +373,10 @@ pub fn download_description_images(urls: &[String]) {
         let Some(path) = description_image_path(url) else {
             continue;
         };
-        if preview_ready(&path) || !claim(&path) {
+        if preview_ready(&path) {
+            continue;
+        }
+        if !claim(&path) {
             continue;
         }
         if let Some(parent) = path.parent() {
@@ -586,6 +606,134 @@ pub fn save_browse_cache(key: &str, items: &[WorkshopItem], total: u64) {
     }
 }
 
+const BROWSE_PAGE_TTL: u64 = 3600;
+const BROWSE_PAGE_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+const BROWSE_PAGE_MAX_FILES: usize = 240;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BrowsePage {
+    pub key: String,
+    pub page: u32,
+    pub items: Vec<WorkshopItem>,
+    pub total: u64,
+    pub saved_at: u64,
+}
+
+fn browse_page_dir() -> Option<PathBuf> {
+    crate::settings::config_dir().map(|dir| dir.join("cache/browse-pages"))
+}
+
+fn browse_page_path(key: &str, page: u32) -> Option<PathBuf> {
+    Some(browse_page_dir()?.join(format!("{}-{page}.json", description_hash(key))))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+pub fn load_browse_page(key: &str, page: u32) -> Option<BrowsePage> {
+    let path = browse_page_path(key, page)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let cached: BrowsePage = serde_json::from_str(&text).ok()?;
+    if cached.key != key || cached.page != page {
+        return None;
+    }
+    if cached.items.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    if now_secs().saturating_sub(cached.saved_at) > BROWSE_PAGE_TTL {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    Some(cached)
+}
+
+pub fn save_browse_page(key: &str, page: u32, items: &[WorkshopItem], total: u64) {
+    if items.is_empty() {
+        return;
+    }
+    let Some(path) = browse_page_path(key, page) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let cache = BrowsePage {
+        key: key.to_owned(),
+        page,
+        items: items.to_vec(),
+        total,
+        saved_at: now_secs(),
+    };
+    if let Ok(text) = serde_json::to_string(&cache) {
+        let _ = crate::store::atomic_write(&path, text.as_bytes());
+    }
+    prune_browse_pages();
+}
+
+pub fn prune_browse_pages() {
+    let Some(dir) = browse_page_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || entry.path().extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if now.duration_since(modified).is_ok_and(|age| age > BROWSE_PAGE_MAX_AGE) {
+            let _ = std::fs::remove_file(entry.path());
+            continue;
+        }
+        files.push((modified, entry.path()));
+    }
+    if files.len() <= BROWSE_PAGE_MAX_FILES {
+        return;
+    }
+    files.sort_by_key(|(modified, _)| *modified);
+    let remove = files.len() - BROWSE_PAGE_MAX_FILES;
+    for (_, path) in files.into_iter().take(remove) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn mod_matches_path() -> Option<PathBuf> {
+    crate::settings::config_dir().map(|dir| dir.join("cache/mod-matches.json"))
+}
+
+#[must_use]
+pub fn load_mod_matches() -> HashMap<String, u64> {
+    let Some(path) = mod_matches_path() else {
+        return HashMap::new();
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_mod_matches(matches: &HashMap<String, u64>) {
+    let Some(path) = mod_matches_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(matches) {
+        let _ = crate::store::atomic_write(&path, text.as_bytes());
+    }
+}
+
 #[must_use]
 pub fn steam_url(id: &str) -> String {
     format!("steam://url/CommunityFilePage/{id}")
@@ -615,8 +763,28 @@ pub fn creator_name(id: &str) -> Option<String> {
     {
         return found.clone();
     }
+    static LAST: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    let gate = LAST.get_or_init(|| Mutex::new(None));
+    if let Ok(mut last) = gate.lock() {
+        let wait = Duration::from_millis(350);
+        if let Some(previous) = *last {
+            let elapsed = previous.elapsed();
+            if elapsed < wait {
+                std::thread::sleep(wait - elapsed);
+            }
+        }
+        *last = Some(std::time::Instant::now());
+    }
     let url = format!("https://steamcommunity.com/profiles/{id}/?xml=1");
-    let found = get(&url).ok().and_then(|body| {
+    let body = get(&url).or_else(|error| {
+        if error.to_string().contains("429") {
+            std::thread::sleep(Duration::from_secs(1));
+            get(&url)
+        } else {
+            Err(error)
+        }
+    });
+    let found = body.ok().and_then(|body| {
         let open = "<steamID><![CDATA[";
         let close = "]]></steamID>";
         if let Some(start) = body.find(open) {
@@ -630,7 +798,9 @@ pub fn creator_name(id: &str) -> Option<String> {
         let name = body[start..start + end].trim();
         (!name.is_empty()).then(|| name.to_owned())
     });
-    if let Ok(mut cache) = cache.lock() {
+    if let Ok(mut cache) = cache.lock()
+        && found.is_some()
+    {
         cache.insert(id.to_owned(), found.clone());
     }
     found

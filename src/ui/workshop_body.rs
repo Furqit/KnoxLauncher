@@ -1,4 +1,6 @@
 use super::*;
+
+const DESCRIPTION_IMAGE_WIDTH: f32 = 568.;
 use gpui_kit::{
     FontStyle, HighlightStyle, Hsla, InteractiveText, StrikethroughStyle, StyledText,
     UnderlineStyle,
@@ -42,7 +44,7 @@ impl Rich {
     }
 
     fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
+        self.text.chars().all(|ch| ch.is_whitespace() || matches!(ch, '\u{200b}' | '\u{feff}'))
     }
 }
 
@@ -50,9 +52,16 @@ pub(super) enum Block {
     Heading(u8, Rich),
     Paragraph { rich: Rich, quote: bool },
     List { ordered: bool, items: Vec<Rich> },
+    Table { header: bool, rows: Vec<Vec<Rich>> },
     Code(String),
     Image(String),
     Rule,
+}
+
+struct TableState {
+    header: bool,
+    rows: Vec<Vec<Rich>>,
+    row: Vec<Rich>,
 }
 
 struct Parser {
@@ -63,6 +72,8 @@ struct Parser {
     items: Vec<Rich>,
     item: Rich,
     quote: u32,
+    table: Option<TableState>,
+    cell: Option<Rich>,
     code: Option<String>,
     image: Option<String>,
     noparse: bool,
@@ -86,6 +97,8 @@ impl Parser {
             items: Vec::new(),
             item: Rich::default(),
             quote: 0,
+            table: None,
+            cell: None,
             code: None,
             image: None,
             noparse: false,
@@ -111,6 +124,9 @@ impl Parser {
     }
 
     fn target(&mut self) -> &mut Rich {
+        if let Some(cell) = self.cell.as_mut() {
+            return cell;
+        }
         if self.list.is_some() { &mut self.item } else { &mut self.rich }
     }
 
@@ -120,6 +136,13 @@ impl Parser {
     }
 
     fn space(&mut self) {
+        if self.table.is_some() {
+            if self.cell.is_some() && self.pending_newlines > 0 {
+                self.push(" ");
+            }
+            self.pending_newlines = 0;
+            return;
+        }
         if self.pending_newlines >= 2 {
             self.flush();
         } else if self.pending_newlines == 1 && !self.target().is_empty() {
@@ -152,6 +175,12 @@ impl Parser {
         if self.image.is_some() {
             return;
         }
+        if self.table.is_some() {
+            if self.cell.is_some() {
+                self.push(" ");
+            }
+            return;
+        }
         if self.heading.is_some() {
             self.push(" ");
             return;
@@ -165,6 +194,9 @@ impl Parser {
 
     fn flush(&mut self) {
         self.pending_newlines = 0;
+        if self.table.is_some() {
+            return;
+        }
         if self.list.is_some() {
             self.flush_item();
             return;
@@ -184,6 +216,33 @@ impl Parser {
         let item = std::mem::take(&mut self.item);
         if !item.is_empty() {
             self.items.push(item);
+        }
+    }
+
+    fn flush_cell(&mut self) {
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
+        if let Some(table) = self.table.as_mut() {
+            table.row.push(cell);
+        }
+    }
+
+    fn flush_row(&mut self) {
+        self.flush_cell();
+        if let Some(table) = self.table.as_mut()
+            && !table.row.is_empty()
+        {
+            table.rows.push(std::mem::take(&mut table.row));
+        }
+    }
+
+    fn flush_table(&mut self) {
+        self.flush_row();
+        if let Some(table) = self.table.take()
+            && !table.rows.is_empty()
+        {
+            self.blocks.push(Block::Table { header: table.header, rows: table.rows });
         }
     }
 
@@ -259,6 +318,30 @@ impl Parser {
             return;
         }
 
+        if self.table.is_some() {
+            match (closing, key) {
+                (false, "tr") | (true, "tr") => self.flush_row(),
+                (false, "th" | "td") => {
+                    self.flush_cell();
+                    if key == "th"
+                        && let Some(table) = self.table.as_mut()
+                    {
+                        table.header = true;
+                    }
+                    self.cell = Some(Rich::default());
+                }
+                (true, "th" | "td") => self.flush_cell(),
+                (true, "table") => self.flush_table(),
+                _ => {}
+            }
+            return;
+        }
+        if !closing && key == "table" {
+            self.flush();
+            self.table = Some(TableState { header: false, rows: Vec::new(), row: Vec::new() });
+            return;
+        }
+
         match (closing, key) {
             (true, "b") => self.bold = self.bold.saturating_sub(1),
             (false, "b") => self.bold += 1,
@@ -317,7 +400,9 @@ impl Parser {
     }
 
     fn finish(mut self) -> Vec<Block> {
-        if self.list.is_some() {
+        if self.table.is_some() {
+            self.flush_table();
+        } else if self.list.is_some() {
             self.close_list();
         } else {
             self.flush();
@@ -633,6 +718,50 @@ fn render_block(
             paragraph(rich, *quote, id, hover, entity)
         }
         Block::List { ordered, items } => list(*ordered, items, ids, hover, entity),
+        Block::Table { header, rows } => {
+            let mut table = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded(px(6.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(RULE));
+            for (row_index, row) in rows.iter().enumerate() {
+                let is_header = *header && row_index == 0;
+                let mut row_el = div()
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .when(row_index + 1 < rows.len(), |el| el.border_b_1().border_color(rgb(RULE)))
+                    .when(is_header, |el| el.bg(rgb(CARD_2)));
+                for (cell_index, cell) in row.iter().enumerate() {
+                    let id = *ids;
+                    *ids += 1;
+                    row_el = row_el.child(
+                        div()
+                            .min_w_0()
+                            .when(cell_index == 0, |el| el.w(px(210.)).flex_shrink_0())
+                            .when(cell_index > 0, |el| el.flex_1())
+                            .child(
+                                sans(div(), 12.)
+                                    .line_height(px(18.))
+                                    .font_weight(if is_header {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(rgb(if is_header { TEXT } else { MUTED }))
+                                    .child(rich_text(cell, id, hover, entity)),
+                            ),
+                    );
+                }
+                table = table.child(row_el);
+            }
+            table
+        }
         Block::Code(text) => mono(div(), 12.)
             .w_full()
             .rounded(px(6.))
@@ -643,22 +772,27 @@ fn render_block(
             .child(StyledText::new(text.clone())),
         Block::Image(url) => {
             let Some(path) = images.get(url) else {
-                return div();
+                return div()
+                    .w(px(DESCRIPTION_IMAGE_WIDTH))
+                    .h(px(140.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(rgb(CARD_2))
+                    .child(spinner(format!("desc-image-{url}"), 18., MUTED));
             };
-            let badge = url.contains("shields.io");
-            let image = img(path.clone()).object_fit(ObjectFit::Contain);
-            let image = if badge {
-                image.h(px(24.)).max_w(gpui_kit::relative(1.0))
-            } else {
-                image.max_w(gpui_kit::relative(1.0)).max_h(px(460.))
-            };
-            div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .rounded(px(6.))
-                .overflow_hidden()
-                .child(image)
+            if url.contains("shields.io") {
+                return div().w_full().flex().justify_center().child(
+                    img(path.clone())
+                        .h(px(24.))
+                        .max_w(gpui_kit::relative(1.0))
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
+            div().w(px(DESCRIPTION_IMAGE_WIDTH)).rounded(px(6.)).overflow_hidden().child(
+                img(path.clone()).w(px(DESCRIPTION_IMAGE_WIDTH)).object_fit(ObjectFit::Contain),
+            )
         }
         Block::Rule => div().w_full().h(px(1.)).bg(rgb(RULE)).my_1(),
     }
@@ -690,7 +824,7 @@ pub(super) fn view(
     hover: Option<&(usize, std::ops::Range<usize>)>,
     entity: &gpui_kit::Entity<KnoxApp>,
 ) -> Div {
-    let mut body = div().flex().flex_col().gap_3().w_full().min_w_0();
+    let mut body = div().flex().flex_col().gap_2().w_full().min_w_0();
     let mut ids = 0usize;
     for block in blocks {
         body = body.child(render_block(block, images, &mut ids, hover, entity));

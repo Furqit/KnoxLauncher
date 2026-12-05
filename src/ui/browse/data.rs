@@ -3,9 +3,20 @@ use super::BROWSE_PAGE;
 
 type BrowseFetch = (Vec<workshop::WorkshopItem>, Vec<workshop::WorkshopItem>, u32, u64, u32);
 
+fn prefetch_window(page: u32, next: u32, total_pages: u32) -> Option<(u32, u32)> {
+    let ahead_last = page.saturating_add(2);
+    let ahead_last = if total_pages > 0 { ahead_last.min(total_pages) } else { ahead_last };
+    (next <= ahead_last).then_some((next, ahead_last))
+}
+
 impl KnoxApp {
     fn load_previews(&mut self, cx: &mut Context<Self>) {
-        let items = self.browse_items.clone();
+        let mut items = self.browse_stream.clone();
+        for item in &self.browse_items {
+            if !items.iter().any(|existing| existing.id == item.id) {
+                items.push(item.clone());
+            }
+        }
         if items.is_empty() {
             return;
         }
@@ -90,11 +101,7 @@ impl KnoxApp {
                     this.browse_blocks = blocks;
                 }
                 for url in &images_for_update {
-                    if let Some(path) = workshop::description_image_path(url)
-                        && workshop::preview_ready(&path)
-                    {
-                        this.browse_images.insert(url.clone(), path);
-                    }
+                    this.cache_description_image(url);
                 }
                 this.browse_detail_loading = None;
                 cx.notify();
@@ -116,11 +123,7 @@ impl KnoxApp {
                         return;
                     }
                     for url in &batch {
-                        if let Some(path) = workshop::description_image_path(url)
-                            && workshop::preview_ready(&path)
-                        {
-                            this.browse_images.insert(url.clone(), path);
-                        }
+                        this.cache_description_image(url);
                     }
                     cx.notify();
                 });
@@ -129,8 +132,15 @@ impl KnoxApp {
         .detach();
     }
 
+    fn cache_description_image(&mut self, url: &str) {
+        if let Some(path) = workshop::description_image_path(url)
+            && workshop::preview_ready(&path)
+        {
+            self.browse_images.insert(url.to_owned(), path);
+        }
+    }
+
     pub(in crate::ui) fn refresh_browse_caches(&mut self) {
-        self.browse_previews.retain(|id| self.browse_items.iter().any(|item| &item.id == id));
         self.browse_updates.clear();
         self.browse_installed.clear();
         for entry in &self.session.mods {
@@ -139,7 +149,7 @@ impl KnoxApp {
             }
         }
         let times = workshop::installed_times();
-        for item in &self.browse_items {
+        for item in self.browse_stream.iter().chain(self.browse_items.iter()) {
             if workshop::thumbnail_ready(&item.id) {
                 self.browse_previews.insert(item.id.clone());
             }
@@ -333,7 +343,8 @@ impl KnoxApp {
             return;
         }
         let save_key = key.clone();
-        let stream = std::mem::take(&mut self.browse_stream);
+        let page_key = key.clone();
+        let stream = self.browse_stream.clone();
         let first = self.browse_stream_first;
         let stream_page = self.browse_stream_page;
         let total_hint = self.browse_total;
@@ -348,8 +359,10 @@ impl KnoxApp {
                     let mut first = first;
                     let mut next = stream_page.max(1);
                     let mut total = total_hint;
+                    let target =
+                        usize::try_from(page.saturating_sub(first)).unwrap_or(0) * BROWSE_PAGE;
                     loop {
-                        if stream.len() >= start + BROWSE_PAGE {
+                        if stream.len() >= target + BROWSE_PAGE {
                             break;
                         }
                         if total > 0
@@ -358,8 +371,24 @@ impl KnoxApp {
                         {
                             break;
                         }
-                        let (items, page_total) =
-                            workshop::browse(&query, sort, next, &refs, days)?;
+                        let (mut items, mut page_total) =
+                            if let Some(cached) = workshop::load_browse_page(&page_key, next) {
+                                (cached.items, cached.total)
+                            } else {
+                                let (items, page_total) =
+                                    workshop::browse(&query, sort, next, &refs, days)?;
+                                workshop::save_browse_page(&page_key, next, &items, page_total);
+                                (items, page_total)
+                            };
+                        if items.is_empty()
+                            && total > 0
+                            && u64::from(next.saturating_sub(1)) * (workshop::PAGE_SIZE as u64)
+                                < total
+                        {
+                            (items, page_total) =
+                                workshop::browse(&query, sort, next, &refs, days)?;
+                            workshop::save_browse_page(&page_key, next, &items, page_total);
+                        }
                         total = page_total;
                         if items.is_empty() {
                             break;
@@ -370,14 +399,16 @@ impl KnoxApp {
                             break;
                         }
                     }
-                    let end = (start + BROWSE_PAGE).min(stream.len());
-                    let items =
-                        if start < stream.len() { stream[start..end].to_vec() } else { Vec::new() };
                     let keep_first = page.saturating_sub(4).max(1);
                     while first < keep_first && stream.len() >= BROWSE_PAGE {
                         stream.drain(..BROWSE_PAGE);
                         first += 1;
                     }
+                    let start =
+                        usize::try_from(page.saturating_sub(first)).unwrap_or(0) * BROWSE_PAGE;
+                    let end = (start + BROWSE_PAGE).min(stream.len());
+                    let items =
+                        if start < stream.len() { stream[start..end].to_vec() } else { Vec::new() };
                     Ok((items, stream, next, total, first))
                 })
                 .await;
@@ -422,7 +453,7 @@ impl KnoxApp {
     }
 
     fn prefetch_browse(&mut self, cx: &mut Context<Self>) {
-        if self.browse_prefetching || self.browse_loading {
+        if self.browse_prefetching || self.browse_loading || self.browse_stream.is_empty() {
             return;
         }
         if false && std::env::var_os("KNOX_NO_DIALOGS").is_some() {
@@ -436,42 +467,74 @@ impl KnoxApp {
         if self.browse_stream_key != key {
             return;
         }
+        let page = self.browse_page.max(1);
+        let first = self.browse_stream_first;
         let next = self.browse_stream_page.max(1);
-        if self.browse_total > 0
-            && u64::from(next.saturating_sub(1)) * BROWSE_PAGE as u64 >= self.browse_total
-        {
+        if page < first {
             return;
         }
-        let generation = self.browse_generation;
+        let total_pages = if self.browse_total > 0 {
+            self.browse_total.div_ceil(BROWSE_PAGE as u64).min(u64::from(u32::MAX)) as u32
+        } else {
+            0
+        };
+        let Some((from, to)) = prefetch_window(page, next, total_pages) else {
+            return;
+        };
+        let page_key = key.clone();
         self.browse_prefetching = true;
         cx.spawn(async move |this, cx| {
             let job = cx
                 .background_executor()
                 .spawn(async move {
                     let refs: Vec<&str> = tags.iter().map(String::as_str).collect();
-                    let mut page = next;
                     let mut items = Vec::new();
-                    for _ in 0..2 {
-                        match workshop::browse(&query, sort, page, &refs, days) {
-                            Ok((found, _)) if !found.is_empty() => {
-                                items.extend(found);
-                                page += 1;
-                            }
-                            _ => break,
+                    let mut next_page = next;
+                    let mut failed = false;
+                    for page in from..=to {
+                        let found =
+                            if let Some(cached) = workshop::load_browse_page(&page_key, page) {
+                                cached.items
+                            } else {
+                                match workshop::browse(&query, sort, page, &refs, days) {
+                                    Ok((found, total)) => {
+                                        workshop::save_browse_page(&page_key, page, &found, total);
+                                        found
+                                    }
+                                    Err(_) => {
+                                        failed = true;
+                                        break;
+                                    }
+                                }
+                            };
+                        if found.is_empty() {
+                            failed = true;
+                            break;
                         }
+                        items.extend(found);
+                        next_page = page + 1;
                     }
-                    (page, items)
+                    (items, next_page, failed)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.browse_prefetching = false;
-                if this.browse_generation != generation || this.browse_stream_key != key {
-                    return;
+                let (items, next_page, failed) = job;
+                if this.browse_stream_key == key
+                    && this.browse_stream_first == first
+                    && this.browse_stream_page == next
+                    && !this.browse_loading
+                {
+                    if !items.is_empty() {
+                        this.browse_stream.extend(items);
+                        this.browse_stream_page = next_page;
+                    }
+                    this.load_previews(cx);
+                    cx.notify();
                 }
-                let (next_page, items) = job;
-                this.browse_stream.extend(items);
-                this.browse_stream_page = next_page;
-                cx.notify();
+                if !failed {
+                    this.prefetch_browse(cx);
+                }
             });
         })
         .detach();

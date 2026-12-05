@@ -4,7 +4,7 @@ impl KnoxApp {
     pub(in crate::ui) fn browse_skeleton(window: &Window) -> Div {
         let columns = grid_columns(window);
         let mut grid = div().grid().grid_cols(columns).gap_4();
-        for index in 0..(usize::from(columns) * 2) {
+        for index in 0..(usize::from(columns) * 3) {
             let card = div()
                 .h(px(310.))
                 .rounded(px(8.))

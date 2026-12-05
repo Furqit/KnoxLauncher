@@ -108,7 +108,7 @@ pub(super) fn modal(
     width: f32,
     height: Option<f32>,
     focus: &FocusHandle,
-    on_dismiss: impl Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    on_dismiss: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
     body: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
 ) -> gpui_kit::AnyElement {
     let mut dialog = div()
@@ -141,7 +141,11 @@ pub(super) fn modal(
         .items_center()
         .justify_center()
         .bg(rgba(0x05080fdc))
-        .on_mouse_down(MouseButton::Left, on_dismiss)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_dismiss(event, window, cx);
+        })
         .child(dialog);
     surface_in(format!("modal-{id}"), 200, 8., backdrop)
 }
@@ -186,7 +190,7 @@ pub(super) fn shimmer(
 const SPINNER_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>"#;
 
 pub(super) fn spinner(
-    id: impl Into<gpui_kit::ElementId>,
+    _id: impl Into<gpui_kit::ElementId>,
     size: f32,
     color: u32,
 ) -> gpui_kit::AnyElement {
@@ -195,9 +199,10 @@ pub(super) fn spinner(
         return glyph.into_any_element();
     }
     glyph
-        .with_animation(id, Animation::new(Duration::from_millis(240)), |el, delta| {
-            el.opacity(0.4 + 0.6 * delta)
-        })
+        .with_timed_transformation(gpui_kit::TimedTransformation::rotation(
+            Duration::from_millis(900),
+            gpui_kit::Transformation::default(),
+        ))
         .into_any_element()
 }
 

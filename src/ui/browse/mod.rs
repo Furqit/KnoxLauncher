@@ -12,14 +12,36 @@ mod filters;
 mod skeleton;
 
 impl KnoxApp {
+    fn browse_pager(&self, top: bool, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let total_pages =
+            if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
+        let can_next = (total_pages > 0 && u64::from(self.browse_page) < total_pages)
+            || (total_pages == 0 && self.browse_items.len() == BROWSE_PAGE);
+        let page_text = if total_pages > 0 {
+            format!("Page {} of {}", self.browse_page, total_pages)
+        } else {
+            format!("Page {}", self.browse_page)
+        };
+        let (previous, next) = if top {
+            ("browse-prev-top", "browse-next-top")
+        } else {
+            ("browse-prev", "browse-next")
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(self.page_button("Previous", previous, enabled && self.browse_page > 1, cx))
+            .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text))
+            .child(self.page_button("Next", next, enabled && can_next, cx))
+    }
+
     pub(in crate::ui) fn render_browse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = search_field(self.browse_input.as_ref(), None);
 
         let filters_on = self.browse_filters.active_count();
         let total_pages =
             if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
-        let can_next = (total_pages > 0 && u64::from(self.browse_page) < total_pages)
-            || (total_pages == 0 && self.browse_items.len() == BROWSE_PAGE);
         let paging = self.browse_total > 0 || self.browse_page > 1 || !self.browse_items.is_empty();
         let page_text = if total_pages > 0 {
             format!("Page {} of {}", self.browse_page, total_pages)
@@ -67,15 +89,8 @@ impl KnoxApp {
                 },
             ));
 
+        let loading = self.browse_loading;
         let mut page = div().relative().w_full().flex().flex_col().gap_5().child(toolbar);
-        if self.browse_loading {
-            page = page.child(Self::browse_skeleton(window));
-            return page;
-        }
-
-        let items: Vec<&workshop::WorkshopItem> =
-            self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
-
         page = page.child(
             div()
                 .flex()
@@ -98,19 +113,7 @@ impl KnoxApp {
                         )),
                 ))
                 .child(if paging {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(self.page_button(
-                            "Previous",
-                            "browse-prev-top",
-                            self.browse_page > 1,
-                            cx,
-                        ))
-                        .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text.clone()))
-                        .child(self.page_button("Next", "browse-next-top", can_next, cx))
-                        .into_any_element()
+                    self.browse_pager(true, !loading, cx).into_any_element()
                 } else {
                     sans(div(), 11.)
                         .text_color(rgb(MUTED))
@@ -118,26 +121,32 @@ impl KnoxApp {
                         .into_any_element()
                 }),
         );
+        if loading {
+            page = page.child(Self::browse_skeleton(window));
+            if paging {
+                page = page.child(self.browse_pager(false, false, cx));
+            }
+            return page;
+        }
+
+        let items: Vec<&workshop::WorkshopItem> =
+            self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
 
         if items.is_empty() {
             let filtered = self.browse_filters.active_count() > 0;
-            let mut empty =
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_6()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(sans(div(), 13.).text_color(rgb(TEXT)).child(if filtered {
-                        "No mods match these filters."
-                    } else {
-                        "No results yet. Search for a mod."
-                    }))
-                    .child(sans(div(), 11.).text_color(rgb(MUTED)).child(
-                        "Results are cached, so the last search opens instantly next time.",
-                    ));
+            let mut empty = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_6()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(RULE))
+                .child(sans(div(), 13.).text_color(rgb(TEXT)).child(if filtered {
+                    "No mods match these filters."
+                } else {
+                    "No results yet. Search for a mod."
+                }));
             if filtered {
                 empty = empty.child(
                     sans(div(), 11.)
@@ -372,15 +381,7 @@ impl KnoxApp {
             ));
         }
         if paging {
-            page = page.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.page_button("Previous", "browse-prev", self.browse_page > 1, cx))
-                    .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text.clone()))
-                    .child(self.page_button("Next", "browse-next", can_next, cx)),
-            );
+            page = page.child(self.browse_pager(false, true, cx));
         }
         if self.browse_filters_open {
             page = page.child(
