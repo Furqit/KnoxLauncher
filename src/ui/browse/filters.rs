@@ -2,6 +2,10 @@ use super::super::*;
 use super::BROWSE_SORTS;
 
 impl KnoxApp {
+    fn browse_pending_mut(&mut self) -> &mut BrowseFilters {
+        self.browse_pending.as_mut().expect("browse filter panel open")
+    }
+
     pub(in crate::ui) fn browse_keeps(&self, item: &workshop::WorkshopItem) -> bool {
         let installed = self.browse_installed.contains(&item.id);
         let local = self
@@ -9,37 +13,32 @@ impl KnoxApp {
             .mods
             .iter()
             .find(|entry| entry.workshop_id.is_some_and(|id| id.to_string() == item.id));
-        if self.browse_hide_installed && installed {
+        if self.browse_filters.hide_installed && installed {
             return false;
         }
-        if !self.browse_categories.is_empty() {
+        if !self.browse_filters.categories.is_empty() {
             let tagged = item.tags.iter().any(|tag| {
-                self.browse_categories.iter().any(|name| name.eq_ignore_ascii_case(tag))
+                self.browse_filters.categories.iter().any(|name| name.eq_ignore_ascii_case(tag))
             });
             if !tagged {
                 return false;
             }
-        } else if let Some(category) = self.browse_category {
-            let tagged = item.tags.iter().any(|tag| tag.eq_ignore_ascii_case(category));
-            if !tagged {
-                return false;
-            }
         }
-        if let Some(want_jar) = self.browse_bytecode
+        if let Some(want_jar) = self.browse_filters.bytecode
             && let Some(local) = local
             && local.jars.is_empty() == want_jar
         {
             return false;
         }
-        if self.browse_compatible
+        if self.browse_filters.compatible
             && !local.is_some_and(|entry| is_enabled(self.session.list.as_ref(), &entry.id))
         {
             return false;
         }
-        if self.browse_deps && !local.is_some_and(|entry| !entry.requires.is_empty()) {
+        if self.browse_filters.deps && !local.is_some_and(|entry| !entry.requires.is_empty()) {
             return false;
         }
-        let Some(days) = self.browse_days else {
+        let Some(days) = self.browse_filters.days else {
             return true;
         };
         let now = std::time::SystemTime::now()
@@ -79,40 +78,31 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn apply_browse_filters(&mut self, cx: &mut Context<Self>) {
-        let pending = self.browse_pending.clone();
-        self.browse_build = pending.build;
-        self.browse_categories = pending.categories.clone();
-        self.browse_category = pending.categories.first().copied();
-        self.browse_days = pending.days;
-        self.browse_bytecode = pending.bytecode;
-        self.browse_compatible = pending.compatible;
-        self.browse_deps = pending.deps;
-        self.browse_hide_installed = pending.hide_installed;
+        let Some(pending) = self.browse_pending.clone() else {
+            return;
+        };
+        self.browse_filters = pending;
         self.browse_page = 1;
         self.browse_stream.clear();
         self.browse_stream_page = 1;
+        self.browse_stream_first = 1;
         self.browse_stream_key.clear();
         self.fetch_browse(cx);
     }
 
     pub(in crate::ui) fn reset_browse_filters(&mut self, cx: &mut Context<Self>) {
-        self.browse_category = None;
-        self.browse_build = None;
-        self.browse_days = None;
-        self.browse_bytecode = None;
-        self.browse_compatible = false;
-        self.browse_deps = false;
-        self.browse_hide_installed = false;
-        self.browse_categories.clear();
-        self.browse_pending = BrowseFilters::default();
+        self.browse_filters = BrowseFilters::default();
+        self.browse_pending = Some(BrowseFilters::default());
         self.browse_page = 1;
         self.browse_stream.clear();
         self.browse_stream_page = 1;
+        self.browse_stream_first = 1;
         self.browse_stream_key.clear();
         self.fetch_browse(cx);
     }
 
     pub(in crate::ui) fn render_browse_filters(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pending = self.browse_pending.as_ref().expect("browse filter panel open");
         let mut panel = div()
             .id("browse-filters-popover")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -141,11 +131,11 @@ impl KnoxApp {
             build = build.child(self.filter_chip(
                 "browse",
                 label,
-                self.browse_pending.build == value,
+                pending.build == value,
                 format!("build-{label}"),
                 cx,
                 move |this, cx| {
-                    this.browse_pending.build = value;
+                    this.browse_pending_mut().build = value;
                     cx.notify();
                 },
             ));
@@ -156,11 +146,11 @@ impl KnoxApp {
         category = category.child(self.filter_chip(
             "browse",
             "All",
-            self.browse_pending.categories.is_empty(),
+            pending.categories.is_empty(),
             "category-All".to_owned(),
             cx,
             |this, cx| {
-                this.browse_pending.categories.clear();
+                this.browse_pending_mut().categories.clear();
                 cx.notify();
             },
         ));
@@ -169,16 +159,15 @@ impl KnoxApp {
             category = category.child(self.filter_chip(
                 "browse",
                 label,
-                self.browse_pending.categories.contains(&tag),
+                pending.categories.contains(&tag),
                 format!("category-{label}"),
                 cx,
                 move |this, cx| {
-                    if let Some(index) =
-                        this.browse_pending.categories.iter().position(|item| *item == tag)
-                    {
-                        this.browse_pending.categories.remove(index);
+                    let pending = this.browse_pending_mut();
+                    if let Some(index) = pending.categories.iter().position(|item| *item == tag) {
+                        pending.categories.remove(index);
                     } else {
-                        this.browse_pending.categories.push(tag);
+                        pending.categories.push(tag);
                     }
                     cx.notify();
                 },
@@ -197,11 +186,11 @@ impl KnoxApp {
             updated = updated.child(self.filter_chip(
                 "browse",
                 label,
-                self.browse_pending.days == value,
+                pending.days == value,
                 format!("updated-{label}"),
                 cx,
                 move |this, cx| {
-                    this.browse_pending.days = value;
+                    this.browse_pending_mut().days = value;
                     cx.notify();
                 },
             ));
@@ -215,11 +204,11 @@ impl KnoxApp {
             bytecode = bytecode.child(self.filter_chip(
                 "browse",
                 label,
-                self.browse_pending.bytecode == value,
+                pending.bytecode == value,
                 format!("bytecode-{label}"),
                 cx,
                 move |this, cx| {
-                    this.browse_pending.bytecode = value;
+                    this.browse_pending_mut().bytecode = value;
                     cx.notify();
                 },
             ));
@@ -229,17 +218,9 @@ impl KnoxApp {
         let mut toggles =
             div().flex().flex_col().gap_1().pt_2().border_t_1().border_color(rgb(RULE));
         for (label, on, field) in [
-            (
-                "Compatible with active profile",
-                self.browse_pending.compatible,
-                BrowseToggle::Compatible,
-            ),
-            ("Has dependencies", self.browse_pending.deps, BrowseToggle::Deps),
-            (
-                "Hide already installed",
-                self.browse_pending.hide_installed,
-                BrowseToggle::HideInstalled,
-            ),
+            ("Compatible with active profile", pending.compatible, BrowseToggle::Compatible),
+            ("Has dependencies", pending.deps, BrowseToggle::Deps),
+            ("Hide already installed", pending.hide_installed, BrowseToggle::HideInstalled),
         ] {
             toggles = toggles.child(self.filter_toggle(
                 "browse",
@@ -248,16 +229,12 @@ impl KnoxApp {
                 label,
                 cx,
                 move |this, cx| {
+                    let pending = this.browse_pending_mut();
                     match field {
-                        BrowseToggle::Compatible => {
-                            this.browse_pending.compatible = !this.browse_pending.compatible;
-                        }
-                        BrowseToggle::Deps => {
-                            this.browse_pending.deps = !this.browse_pending.deps;
-                        }
+                        BrowseToggle::Compatible => pending.compatible = !pending.compatible,
+                        BrowseToggle::Deps => pending.deps = !pending.deps,
                         BrowseToggle::HideInstalled => {
-                            this.browse_pending.hide_installed =
-                                !this.browse_pending.hide_installed;
+                            pending.hide_installed = !pending.hide_installed;
                         }
                     }
                     cx.notify();
@@ -265,7 +242,7 @@ impl KnoxApp {
             ));
         }
         panel = panel.child(content).child(toggles);
-        let active = self.browse_pending.active_count();
+        let active = pending.active_count();
         panel.child(
             div()
                 .flex()
@@ -293,7 +270,6 @@ impl KnoxApp {
                                 .text_color(rgb(ACCENT))
                                 .hover(hover_text)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.browse_pending = BrowseFilters::default();
                                     this.reset_browse_filters(cx);
                                 }))
                                 .child("Reset filters"),
@@ -401,10 +377,6 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn has_local_filters(&self) -> bool {
-        !self.browse_categories.is_empty()
-            || self.browse_bytecode.is_some()
-            || self.browse_compatible
-            || self.browse_deps
-            || self.browse_hide_installed
+        self.browse_filters.active_count() > 0
     }
 }

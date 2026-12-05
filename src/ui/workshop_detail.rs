@@ -5,7 +5,7 @@ impl KnoxApp {
         &self,
         item: &workshop::WorkshopItem,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui_kit::AnyElement {
         let installed = self.browse_installed.contains(&item.id);
         let has_update = installed && self.browse_updates.contains(&item.id);
         let display_title = workshop::display_title(item);
@@ -183,11 +183,6 @@ impl KnoxApp {
                     }),
             );
 
-        let description = if item.description.trim().is_empty() {
-            "No description provided on the Workshop page.".to_owned()
-        } else {
-            item.description.clone()
-        };
         let loading = self.browse_detail_loading.as_deref() == Some(item.id.as_str());
         let body = if loading {
             div()
@@ -199,7 +194,14 @@ impl KnoxApp {
                 .child(sans(div(), 12.).text_color(rgb(MUTED)).child("Loading description..."))
                 .into_any_element()
         } else {
-            workshop_body::view(&description, &self.browse_images).into_any_element()
+            let entity = cx.entity();
+            workshop_body::view(
+                &self.browse_blocks,
+                &self.browse_images,
+                self.workshop_link_hover.as_ref(),
+                &entity,
+            )
+            .into_any_element()
         };
 
         let right = div()
@@ -245,195 +247,165 @@ impl KnoxApp {
                     .child(body),
             );
 
-        div()
-            .id("workshop-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.browse_open = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("workshop-detail")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(960.))
-                    .max_w(gpui_kit::relative(0.92))
-                    .h(px(680.))
-                    .max_h(gpui_kit::relative(0.92))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(div().flex().flex_1().min_h_0().child(left).child(right))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_6()
-                            .py_4()
-                            .border_t_1()
-                            .border_color(rgb(RULE))
-                            .when_some(self.busy.clone(), |el, busy| {
-                                el.child(sans(div(), 10.).text_color(rgb(ACCENT)).child(busy))
-                            })
-                            .when(installed, |el| {
-                                el.child(
-                                    sans(div(), 11.)
-                                        .id("workshop-refresh")
-                                        .tag(|| "workshop-refresh".to_string())
-                                        .interactive()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(rgb(RULE))
-                                        .text_color(rgb(MUTED))
-                                        .hover(hover_surface)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            match this.session.reload() {
-                                                Ok(()) => {
-                                                    this.refresh_session_caches();
-                                                    this.message("Mods refreshed", cx)
-                                                }
-                                                Err(error) => {
-                                                    this.fail("Refresh failed", &error, cx)
-                                                }
+        let focus = self.dialog_focus.clone().expect("dialog focus");
+        modal(
+            "workshop",
+            960.,
+            Some(680.),
+            &focus,
+            cx.listener(|this, _, _, cx| {
+                this.browse_open = None;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog.child(div().flex().flex_1().min_h_0().child(left).child(right)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .px_6()
+                        .py_4()
+                        .border_t_1()
+                        .border_color(rgb(RULE))
+                        .when(installed, |el| {
+                            el.child(
+                                sans(div(), 11.)
+                                    .id("workshop-refresh")
+                                    .tag(|| "workshop-refresh".to_string())
+                                    .interactive()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(rgb(RULE))
+                                    .text_color(rgb(MUTED))
+                                    .hover(hover_surface)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        match this.session.reload() {
+                                            Ok(()) => {
+                                                this.refresh_session_caches();
+                                                this.message("Mods refreshed", cx)
                                             }
-                                        }))
-                                        .child("Refresh mods"),
-                                )
-                            })
-                            .child(
-                                sans(div(), 11.)
-                                    .id("workshop-page")
-                                    .tag(|| "workshop-page".to_string())
-                                    .interactive()
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(RULE))
-                                    .text_color(rgb(MUTED))
-                                    .hover(hover_surface)
-                                    .on_click(move |_, _, _| workshop::open_external(&page))
-                                    .child("Workshop page"),
+                                            Err(error) => this.fail("Refresh failed", &error, cx),
+                                        }
+                                    }))
+                                    .child("Refresh mods"),
                             )
-                            .when(!installed, |el| {
-                                let install_id = item.id.clone();
-                                let install_title = display_title.clone();
-                                el.child(
-                                    sans(div(), 11.)
-                                        .id("workshop-install")
-                                        .tag(|| "workshop-install".to_string())
-                                        .interactive()
-                                        .px_4()
-                                        .py_1()
-                                        .rounded(px(4.))
-                                        .bg(rgb(BLUE))
-                                        .text_color(rgb(INK))
-                                        .hover(hover_dim)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.start_download(
-                                                install_id.clone(),
-                                                install_title.clone(),
-                                                cx,
-                                            );
-                                        }))
-                                        .child(if self.steam_install_ready() {
-                                            "Install via Steam"
-                                        } else {
-                                            "Install with SteamCMD"
-                                        }),
-                                )
-                            })
-                            .when(has_update, |el| {
-                                let update_id = item.id.clone();
-                                let update_title = display_title.clone();
-                                el.child(
-                                    sans(div(), 11.)
-                                        .id("workshop-update")
-                                        .tag(|| "workshop-update".to_string())
-                                        .interactive()
-                                        .px_4()
-                                        .py_1()
-                                        .rounded(px(4.))
-                                        .bg(rgb(BLUE))
-                                        .text_color(rgb(INK))
-                                        .hover(hover_dim)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.start_download(
-                                                update_id.clone(),
-                                                update_title.clone(),
-                                                cx,
-                                            );
-                                        }))
-                                        .child("Update"),
-                                )
-                            })
-                            .when(installed, |el| {
-                                let remove_id = item.id.clone();
-                                let remove_title = display_title.clone();
-                                el.child(
-                                    sans(div(), 11.)
-                                        .id("workshop-uninstall")
-                                        .tag(|| "workshop-uninstall".to_string())
-                                        .interactive()
-                                        .px_4()
-                                        .py_1()
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(rgb(RUST))
-                                        .text_color(rgb(RUST))
-                                        .hover(hover_surface)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.confirm_uninstall(
-                                                remove_id.clone(),
-                                                &remove_title,
-                                                None,
-                                                "Mod removed",
-                                                "Uninstall failed",
-                                                false,
-                                                cx,
-                                            );
-                                        }))
-                                        .child("Uninstall"),
-                                )
-                            })
-                            .child(
+                        })
+                        .child(
+                            sans(div(), 11.)
+                                .id("workshop-page")
+                                .tag(|| "workshop-page".to_string())
+                                .interactive()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(MUTED))
+                                .hover(hover_surface)
+                                .on_click(move |_, _, _| workshop::open_external(&page))
+                                .child("Workshop page"),
+                        )
+                        .when(!installed, |el| {
+                            let install_id = item.id.clone();
+                            let install_title = display_title.clone();
+                            el.child(
                                 sans(div(), 11.)
-                                    .id("workshop-steam")
-                                    .tag(|| "workshop-steam".to_string())
+                                    .id("workshop-install")
+                                    .tag(|| "workshop-install".to_string())
                                     .interactive()
-                                    .px_3()
+                                    .px_4()
+                                    .py_1()
+                                    .rounded(px(4.))
+                                    .bg(rgb(BLUE))
+                                    .text_color(rgb(INK))
+                                    .hover(hover_dim)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_download(
+                                            install_id.clone(),
+                                            install_title.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(if self.steam_install_ready() {
+                                        "Install via Steam"
+                                    } else {
+                                        "Install with SteamCMD"
+                                    }),
+                            )
+                        })
+                        .when(has_update, |el| {
+                            let update_id = item.id.clone();
+                            let update_title = display_title.clone();
+                            el.child(
+                                sans(div(), 11.)
+                                    .id("workshop-update")
+                                    .tag(|| "workshop-update".to_string())
+                                    .interactive()
+                                    .px_4()
+                                    .py_1()
+                                    .rounded(px(4.))
+                                    .bg(rgb(BLUE))
+                                    .text_color(rgb(INK))
+                                    .hover(hover_dim)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_download(
+                                            update_id.clone(),
+                                            update_title.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Update"),
+                            )
+                        })
+                        .when(installed, |el| {
+                            let remove_id = item.id.clone();
+                            let remove_title = display_title.clone();
+                            el.child(
+                                sans(div(), 11.)
+                                    .id("workshop-uninstall")
+                                    .tag(|| "workshop-uninstall".to_string())
+                                    .interactive()
+                                    .px_4()
                                     .py_1()
                                     .rounded(px(4.))
                                     .border_1()
-                                    .border_color(rgb(RULE))
-                                    .text_color(rgb(MUTED))
+                                    .border_color(rgb(RUST))
+                                    .text_color(rgb(RUST))
                                     .hover(hover_surface)
-                                    .on_click(move |_, _, _| workshop::open_external(&steam))
-                                    .child("Open in Steam"),
-                            ),
-                    ),
-            )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.confirm_uninstall(
+                                            remove_id.clone(),
+                                            &remove_title,
+                                            None,
+                                            "Mod removed",
+                                            "Uninstall failed",
+                                            false,
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Uninstall"),
+                            )
+                        })
+                        .child(
+                            sans(div(), 11.)
+                                .id("workshop-steam")
+                                .tag(|| "workshop-steam".to_string())
+                                .interactive()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(MUTED))
+                                .hover(hover_surface)
+                                .on_click(move |_, _, _| workshop::open_external(&steam))
+                                .child("Open in Steam"),
+                        ),
+                )
+            },
+        )
     }
 }

@@ -39,6 +39,8 @@ pub(super) fn config_step_button(
 ) -> Stateful<Div> {
     div()
         .id(("config-step".into(), key))
+        .role(gpui_kit::Role::Button)
+        .aria_label(glyph)
         .interactive()
         .w(px(24.))
         .h(px(24.))
@@ -185,6 +187,8 @@ pub(super) fn compact_arrow(
     div()
         .id(("arrow".into(), key))
         .tag(move || tag)
+        .role(gpui_kit::Role::Button)
+        .aria_label(if glyph == "keyboard_arrow_up" { "Move up" } else { "Move down" })
         .focusable()
         .tab_stop(enabled)
         .when(enabled, move |el| {
@@ -218,6 +222,9 @@ pub(super) fn sort_option(
     div()
         .id((prefix.into(), label.to_owned()))
         .tag(move || tag)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .aria_selected(active)
         .interactive()
         .flex()
         .items_center()
@@ -286,6 +293,8 @@ pub(super) fn action_button(
     div()
         .id(("action".into(), id))
         .tag(move || key)
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
         .interactive()
         .flex()
         .items_center()
@@ -340,18 +349,6 @@ pub(super) fn is_enabled(list: Option<&ActiveList>, id: &str) -> bool {
 }
 
 impl BrowseFilters {
-    pub(super) fn from_applied(app: &KnoxApp) -> Self {
-        Self {
-            build: app.browse_build,
-            categories: app.browse_categories.clone(),
-            days: app.browse_days,
-            bytecode: app.browse_bytecode,
-            compatible: app.browse_compatible,
-            deps: app.browse_deps,
-            hide_installed: app.browse_hide_installed,
-        }
-    }
-
     pub(super) fn active_count(&self) -> usize {
         usize::from(self.build.is_some())
             + usize::from(!self.categories.is_empty())
@@ -364,19 +361,6 @@ impl BrowseFilters {
 }
 
 impl ModFilters {
-    pub(super) fn from_applied(app: &KnoxApp) -> Self {
-        Self {
-            status: app.mod_status,
-            source: app.source,
-            loader: app.mod_type,
-            categories: app.mod_categories.clone(),
-            updates_only: app.mod_updates_only,
-            jar: app.mod_jar,
-            config: app.mod_config,
-            show_disabled: app.mod_show_disabled,
-        }
-    }
-
     pub(super) fn active_count(&self) -> usize {
         usize::from(self.status != ModStatus::All)
             + usize::from(self.source != ModSource::All)
@@ -399,6 +383,6 @@ pub(super) fn exit_text(status: ExitStatus) -> String {
     status.code().map_or_else(|| "signal".to_owned(), |code| code.to_string())
 }
 
-pub(super) fn store_dir(install: &Install) -> PathBuf {
+pub(super) fn runtime_dir(install: &Install) -> PathBuf {
     install.cache_dir.join("knox-launcher")
 }

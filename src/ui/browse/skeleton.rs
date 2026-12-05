@@ -28,10 +28,8 @@ impl KnoxApp {
             let card = if ANIMATE {
                 card.with_animation(
                     format!("browse-skeleton-{index}"),
-                    Animation::new(Duration::from_millis(1000))
-                        .repeat_synced()
-                        .with_easing(pulsating_between(0.55, 1.0)),
-                    |el, delta| el.opacity(delta),
+                    Animation::new(Duration::from_millis(260)),
+                    |el, delta| el.opacity(0.6 + 0.4 * delta),
                 )
                 .into_any_element()
             } else {

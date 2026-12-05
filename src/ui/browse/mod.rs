@@ -15,13 +15,7 @@ impl KnoxApp {
     pub(in crate::ui) fn render_browse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = search_field(self.browse_input.as_ref(), None);
 
-        let filters_on = usize::from(self.browse_category.is_some())
-            + usize::from(self.browse_build.is_some())
-            + usize::from(self.browse_days.is_some())
-            + usize::from(self.browse_bytecode.is_some())
-            + usize::from(self.browse_compatible)
-            + usize::from(self.browse_deps)
-            + usize::from(self.browse_hide_installed);
+        let filters_on = self.browse_filters.active_count();
         let total_pages =
             if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
         let can_next = (total_pages > 0 && u64::from(self.browse_page) < total_pages)
@@ -64,61 +58,45 @@ impl KnoxApp {
                         return;
                     }
                     let open = this.browse_filters_open;
-                    if !open {
-                        this.browse_pending = BrowseFilters::from_applied(this);
-                    }
                     this.dismiss_menus(cx);
+                    if !open {
+                        this.browse_pending = Some(this.browse_filters.clone());
+                    }
                     this.browse_filters_open = !open;
                     cx.notify();
                 },
             ));
 
         let mut page = div().relative().w_full().flex().flex_col().gap_5().child(toolbar);
-        if let Some(busy) = &self.busy {
-            page = page.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .rounded_sm()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(BLUE_DIM))
-                    .child(
-                        div().size(px(6.)).rounded_full().bg(rgb(BLUE)).with_animation(
-                            "busy-pulse",
-                            Animation::new(Duration::from_millis(1100))
-                                .repeat_synced()
-                                .with_easing(pulsating_between(0.3, 1.0)),
-                            |el, delta| el.opacity(delta),
-                        ),
-                    )
-                    .child(sans(div(), 12.).text_color(rgb(TEXT)).child(busy.clone())),
-            );
-        } else if self.browse_loading {
+        if self.browse_loading {
             page = page.child(Self::browse_skeleton(window));
             return page;
         }
+
+        let items: Vec<&workshop::WorkshopItem> =
+            self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
 
         page = page.child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(sans(div(), 11.).text_color(rgb(MUTED)).child(format!(
-                    "{}, {} results",
-                    BROWSE_SORTS
-                        .iter()
-                        .find(|(sort, _)| *sort == self.browse_sort)
-                        .map_or("Top rated", |(_, label)| *label),
-                    if self.browse_total > 0 {
-                        self.browse_total.to_string()
-                    } else {
-                        self.browse_items.len().to_string()
-                    }
-                )))
+                .flex_wrap()
+                .gap_3()
+                .child(div().flex().items_center().gap_3().child(
+                    sans(div(), 11.).text_color(rgb(MUTED)).child(format!(
+                            "{}, {} results",
+                            BROWSE_SORTS
+                                .iter()
+                                .find(|(sort, _)| *sort == self.browse_sort)
+                                .map_or("Top rated", |(_, label)| *label),
+                            if self.browse_total > 0 {
+                                self.browse_total.to_string()
+                            } else {
+                                self.browse_items.len().to_string()
+                            }
+                        )),
+                ))
                 .child(if paging {
                     div()
                         .flex()
@@ -141,17 +119,8 @@ impl KnoxApp {
                 }),
         );
 
-        let items: Vec<&workshop::WorkshopItem> =
-            self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
-
         if items.is_empty() {
-            let filtered = self.browse_category.is_some()
-                || self.browse_build.is_some()
-                || self.browse_days.is_some()
-                || self.browse_bytecode.is_some()
-                || self.browse_compatible
-                || self.browse_deps
-                || self.browse_hide_installed;
+            let filtered = self.browse_filters.active_count() > 0;
             let mut empty =
                 div()
                     .flex()
@@ -201,7 +170,7 @@ impl KnoxApp {
                 let display_title = workshop::display_title(item);
                 let display_creator = workshop::display_creator(item);
                 let mut cover = card_cover(preview, &display_title, 34., 0x78162488);
-                let queued = self.download_queue.iter().any(|(queued, _)| queued == &item.id);
+                let queued = self.download_queue.iter().any(|(queued, _, _)| queued == &item.id);
                 let status = if let Some(pct) = downloading {
                     Some((format!("Downloading {pct:.0}%"), 0x420e16, 0xffdada))
                 } else if queued {
@@ -258,6 +227,7 @@ impl KnoxApp {
                         })
                         .role(gpui_kit::Role::Button)
                         .aria_label(display_title.clone())
+                        .aria_description(if installed { "Installed" } else { "Not installed" })
                         .interactive()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_workshop_item(id.clone(), cx);

@@ -14,7 +14,7 @@ struct InlineStyle {
 }
 
 #[derive(Default)]
-struct Rich {
+pub(super) struct Rich {
     text: String,
     marks: Vec<(usize, usize, InlineStyle)>,
     links: Vec<(usize, usize, String)>,
@@ -46,7 +46,7 @@ impl Rich {
     }
 }
 
-enum Block {
+pub(super) enum Block {
     Heading(u8, Rich),
     Paragraph { rich: Rich, quote: bool },
     List { ordered: bool, items: Vec<Rich> },
@@ -248,7 +248,8 @@ impl Parser {
 
         if self.image.is_some() {
             if key == "img" && closing {
-                let url = self.image.take().unwrap_or_default().trim().to_owned();
+                let url = self.image.take().unwrap_or_default();
+                let url = url.trim().trim_end_matches(']').trim().to_owned();
                 if !url.is_empty() {
                     self.blocks.push(Block::Image(url));
                 }
@@ -408,7 +409,7 @@ fn tag_at(input: &str, start: usize) -> Option<(String, usize)> {
     Some((inner.to_owned(), start + 1 + close + 1))
 }
 
-fn parse(input: &str) -> Vec<Block> {
+pub(super) fn parse(input: &str) -> Vec<Block> {
     let mut parser = Parser::new();
     let mut index = 0;
     while index < input.len() {
@@ -443,7 +444,10 @@ fn parse(input: &str) -> Vec<Block> {
     parser.finish()
 }
 
-fn highlights(rich: &Rich) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+fn highlights(
+    rich: &Rich,
+    hovered: Option<&std::ops::Range<usize>>,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
     rich.marks
         .iter()
         .map(|(start, end, style)| {
@@ -454,7 +458,9 @@ fn highlights(rich: &Rich) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
             if style.italic {
                 highlight.font_style = Some(FontStyle::Italic);
             }
-            if style.underline || style.link {
+            let link_hovered =
+                hovered.is_some_and(|range| *start < range.end && range.start < *end);
+            if style.underline || (style.link && link_hovered) {
                 highlight.underline =
                     Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
             }
@@ -470,35 +476,98 @@ fn highlights(rich: &Rich) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
         .collect()
 }
 
-fn rich_text(rich: &Rich, id: usize) -> gpui_kit::AnyElement {
-    let text = StyledText::new(rich.text.clone()).with_highlights(highlights(rich));
+fn rich_text(
+    rich: &Rich,
+    id: usize,
+    hover: Option<&(usize, std::ops::Range<usize>)>,
+    entity: &gpui_kit::Entity<KnoxApp>,
+) -> gpui_kit::AnyElement {
+    let hovered = hover.filter(|(hover_id, _)| *hover_id == id).map(|(_, range)| range);
+    let text = StyledText::new(rich.text.clone()).with_highlights(highlights(rich, hovered));
+    let wrapper = div().relative().w_full();
     if rich.links.is_empty() {
-        return text.into_any_element();
+        return wrapper.child(text).into_any_element();
     }
     let ranges: Vec<std::ops::Range<usize>> =
         rich.links.iter().map(|(start, end, _)| *start..*end).collect();
     let urls: Vec<String> = rich.links.iter().map(|(_, _, url)| url.clone()).collect();
-    InteractiveText::new(("workshop-link", id), text)
+    let links = rich.links.clone();
+    let interactive = InteractiveText::new(("workshop-link", id), text)
         .on_click(ranges, move |index, _, _| {
             if let Some(url) = urls.get(index) {
                 open_link(url);
             }
         })
+        .on_hover({
+            let entity = entity.clone();
+            move |index: Option<usize>, _, _, app| {
+                let next = index.and_then(|index| {
+                    links
+                        .iter()
+                        .find(|(start, end, _)| (*start..*end).contains(&index))
+                        .map(|(start, end, _)| (id, *start..*end))
+                });
+                entity.update(app, |this, cx| {
+                    if this.workshop_link_hover != next {
+                        this.workshop_link_hover = next;
+                        cx.notify();
+                    }
+                });
+            }
+        });
+    let cursor = if hovered.is_some() {
+        gpui_kit::CursorStyle::PointingHand
+    } else {
+        gpui_kit::CursorStyle::Arrow
+    };
+    wrapper
+        .child(interactive)
+        .child(
+            div().id(("workshop-link-overlay", id)).absolute().inset_0().cursor(cursor).on_hover({
+                let entity = entity.clone();
+                move |hovered: &bool, _, app| {
+                    if !*hovered {
+                        entity.update(app, |this, cx| {
+                            if this
+                                .workshop_link_hover
+                                .as_ref()
+                                .is_some_and(|(block, _)| *block == id)
+                            {
+                                this.workshop_link_hover = None;
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+            }),
+        )
         .into_any_element()
 }
 
-fn paragraph(rich: &Rich, quote: bool, id: usize) -> Div {
+fn paragraph(
+    rich: &Rich,
+    quote: bool,
+    id: usize,
+    hover: Option<&(usize, std::ops::Range<usize>)>,
+    entity: &gpui_kit::Entity<KnoxApp>,
+) -> Div {
     let mut el = sans(div(), 13.)
         .line_height(px(20.))
         .text_color(rgb(if quote { TEXT } else { MUTED }))
-        .child(rich_text(rich, id));
+        .child(rich_text(rich, id, hover, entity));
     if quote {
         el = el.border_l_2().border_color(rgb(ACCENT)).pl_3();
     }
     el
 }
 
-fn list(ordered: bool, items: &[Rich], ids: &mut usize) -> Div {
+fn list(
+    ordered: bool,
+    items: &[Rich],
+    ids: &mut usize,
+    hover: Option<&(usize, std::ops::Range<usize>)>,
+    entity: &gpui_kit::Entity<KnoxApp>,
+) -> Div {
     let mut rows = div().flex().flex_col().gap_2();
     for (index, item) in items.iter().enumerate() {
         let id = *ids;
@@ -522,7 +591,7 @@ fn list(ordered: bool, items: &[Rich], ids: &mut usize) -> Div {
                         .min_w_0()
                         .line_height(px(20.))
                         .text_color(rgb(MUTED))
-                        .child(rich_text(item, id)),
+                        .child(rich_text(item, id, hover, entity)),
                 ),
         );
     }
@@ -530,12 +599,15 @@ fn list(ordered: bool, items: &[Rich], ids: &mut usize) -> Div {
 }
 
 fn render_block(
-    block: Block,
+    block: &Block,
     images: &std::collections::HashMap<String, PathBuf>,
     ids: &mut usize,
+    hover: Option<&(usize, std::ops::Range<usize>)>,
+    entity: &gpui_kit::Entity<KnoxApp>,
 ) -> Div {
     match block {
         Block::Heading(level, rich) => {
+            let level = *level;
             let size = match level {
                 1 => 20.,
                 2 => 16.,
@@ -549,7 +621,7 @@ fn render_block(
                 .font_weight(weight)
                 .line_height(px(size + 6.))
                 .text_color(rgb(TEXT))
-                .child(rich_text(&rich, id));
+                .child(rich_text(rich, id, hover, entity));
             if level == 1 {
                 el = el.mt_1();
             }
@@ -558,9 +630,9 @@ fn render_block(
         Block::Paragraph { rich, quote } => {
             let id = *ids;
             *ids += 1;
-            paragraph(&rich, quote, id)
+            paragraph(rich, *quote, id, hover, entity)
         }
-        Block::List { ordered, items } => list(ordered, &items, ids),
+        Block::List { ordered, items } => list(*ordered, items, ids, hover, entity),
         Block::Code(text) => mono(div(), 12.)
             .w_full()
             .rounded(px(6.))
@@ -568,27 +640,35 @@ fn render_block(
             .p_3()
             .text_color(rgb(TEXT))
             .line_height(px(18.))
-            .child(StyledText::new(text)),
+            .child(StyledText::new(text.clone())),
         Block::Image(url) => {
-            if let Some(path) = images.get(&url) {
-                let badge = url.contains("shields.io");
-                let image = img(path.clone()).object_fit(ObjectFit::Contain);
-                let image = if badge {
-                    image.h(px(24.)).max_w(gpui_kit::relative(1.0))
-                } else {
-                    image.w_full().max_h(px(460.))
-                };
-                div().w_full().rounded(px(6.)).overflow_hidden().bg(rgb(CARD_2)).child(image)
+            let Some(path) = images.get(url) else {
+                return div();
+            };
+            let badge = url.contains("shields.io");
+            let image = img(path.clone()).object_fit(ObjectFit::Contain);
+            let image = if badge {
+                image.h(px(24.)).max_w(gpui_kit::relative(1.0))
             } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(div(), 16.).text_color(rgb(MUTED)).child("image"))
-                    .child(sans(div(), 12.).truncate().text_color(rgb(ACCENT)).child(url))
-            }
+                image.max_w(gpui_kit::relative(1.0)).max_h(px(460.))
+            };
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .rounded(px(6.))
+                .overflow_hidden()
+                .child(image)
         }
         Block::Rule => div().w_full().h(px(1.)).bg(rgb(RULE)).my_1(),
+    }
+}
+
+pub(super) fn blocks(description: &str) -> Vec<Block> {
+    if description.trim().is_empty() {
+        parse("No description provided on the Workshop page.")
+    } else {
+        parse(description)
     }
 }
 
@@ -604,11 +684,16 @@ pub(crate) fn image_urls(description: &str) -> Vec<String> {
     urls
 }
 
-pub(super) fn view(description: &str, images: &std::collections::HashMap<String, PathBuf>) -> Div {
+pub(super) fn view(
+    blocks: &[Block],
+    images: &std::collections::HashMap<String, PathBuf>,
+    hover: Option<&(usize, std::ops::Range<usize>)>,
+    entity: &gpui_kit::Entity<KnoxApp>,
+) -> Div {
     let mut body = div().flex().flex_col().gap_3().w_full().min_w_0();
     let mut ids = 0usize;
-    for block in parse(description) {
-        body = body.child(render_block(block, images, &mut ids));
+    for block in blocks {
+        body = body.child(render_block(block, images, &mut ids, hover, entity));
     }
     body
 }

@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -16,8 +18,6 @@ pub struct WorkshopItem {
     pub creator_name: Option<String>,
     pub preview_url: String,
     pub subscriptions: u64,
-    pub favorited: u64,
-    pub views: u64,
     pub file_size: u64,
     pub time_updated: u64,
     pub tags: Vec<String>,
@@ -42,8 +42,6 @@ impl Sort {
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkshopError {
-    #[error("curl is not available")]
-    NoCurl,
     #[error("Steam returned no data")]
     Empty,
     #[error("Steam request failed: {0}")]
@@ -68,6 +66,8 @@ pub fn browse(
     if !searching {
         url.push_str("&browsesort=");
         url.push_str(sort.value());
+    } else {
+        url.push_str("&browsesort=textsearch");
     }
     if searching {
         url.push_str("&searchtext=");
@@ -97,6 +97,8 @@ pub fn installed_times() -> HashMap<String, u64> {
         .unwrap_or_default()
 }
 
+const INSTALLED_MAX_AGE: u64 = 180 * 24 * 60 * 60;
+
 pub fn mark_installed(id: &str) {
     let Some(path) = installed_times_path() else {
         return;
@@ -108,6 +110,7 @@ pub fn mark_installed(id: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
+    times.retain(|_, stamp| now.saturating_sub(*stamp) <= INSTALLED_MAX_AGE);
     times.insert(id.to_owned(), now);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -178,21 +181,31 @@ pub fn display_creator(item: &WorkshopItem) -> String {
         .to_owned()
 }
 
-fn preview_url_allowed(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest
-        .split('/')
-        .next()
-        .unwrap_or_default()
+const IMAGE_HOSTS: [&str; 3] = ["steamusercontent.com", "steamstatic.com", "akamaihd.net"];
+
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = authority
         .split(':')
         .next()
         .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
         .to_ascii_lowercase();
-    ["steamusercontent.com", "steamstatic.com", "akamaihd.net"]
-        .iter()
-        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    (!host.is_empty()).then_some(host)
+}
+
+fn image_host_allowed(host: &str) -> bool {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    IMAGE_HOSTS.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+}
+
+fn preview_url_allowed(url: &str) -> bool {
+    url_host(url).is_some_and(|host| image_host_allowed(&host))
 }
 
 #[must_use]
@@ -208,51 +221,21 @@ pub fn preview_ready(path: &std::path::Path) -> bool {
     let len = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     let head = &head[..read];
     let svg = head.starts_with(b"<svg") || head.starts_with(b"<?xml");
-    (len > 1024 || (svg && len > 64))
-        && (svg
-            || head.starts_with(&[0xff, 0xd8, 0xff])
-            || head.starts_with(&[0x89, 0x50, 0x4e, 0x47])
-            || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
-            || head.starts_with(b"GIF8"))
+    let avif = head.get(4..8) == Some(b"ftyp")
+        && head.get(8..12).is_some_and(|brand| brand == b"avif" || brand == b"avis");
+    let image = head.starts_with(&[0xff, 0xd8, 0xff])
+        || head.starts_with(&[0x89, 0x50, 0x4e, 0x47])
+        || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
+        || head.starts_with(b"GIF8")
+        || avif;
+    (svg && len > 64) || (image && len >= 8)
 }
 
 fn description_image_allowed(url: &str) -> bool {
     if url.len() > 2048 {
         return false;
     }
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_ascii_lowercase();
-    if host.is_empty()
-        || host == "localhost"
-        || host == "::1"
-        || host.ends_with(".local")
-        || host.starts_with("127.")
-        || host.starts_with("10.")
-        || host.starts_with("192.168.")
-        || host.starts_with("169.254.")
-    {
-        return false;
-    }
-    if let Some(octet) = host
-        .strip_prefix("172.")
-        .and_then(|rest| rest.split('.').next())
-        .and_then(|value| value.parse::<u8>().ok())
-        && (16..=31).contains(&octet)
-    {
-        return false;
-    }
-    true
+    url_host(url).is_some_and(|host| image_host_allowed(&host))
 }
 
 #[must_use]
@@ -267,52 +250,130 @@ pub fn description_image_path(url: &str) -> Option<PathBuf> {
         .map(|dir| dir.join("cache/description").join(format!("{name}.img")))
 }
 
+static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_temp(path: &Path) -> PathBuf {
+    let seq = DOWNLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name =
+        path.file_name().map_or_else(|| "image".into(), |name| name.to_string_lossy().into_owned());
+    path.with_file_name(format!(".{name}.{}.{seq}.download", std::process::id()))
+}
+
+fn in_flight() -> &'static Mutex<HashSet<PathBuf>> {
+    static IN_FLIGHT: std::sync::OnceLock<Mutex<HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn claim(path: &Path) -> bool {
+    in_flight().lock().is_ok_and(|mut set| set.insert(path.to_path_buf()))
+}
+
+fn release(path: &Path) {
+    if let Ok(mut set) = in_flight().lock() {
+        set.remove(path);
+    }
+}
+
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+fn redirect_target(current: &str, location: &str) -> Option<String> {
+    if location.starts_with("https://") {
+        return Some(location.to_owned());
+    }
+    if let Some(rest) = location.strip_prefix("//") {
+        return Some(format!("https://{rest}"));
+    }
+    if location.starts_with('/') {
+        let authority = current.strip_prefix("https://")?.split('/').next()?;
+        return Some(format!("https://{authority}{location}"));
+    }
+    None
+}
+
+fn fetch_image(url: &str) -> Result<Vec<u8>, WorkshopError> {
+    let mut current = url.to_owned();
+    for _ in 0..6 {
+        if !description_image_allowed(&current) {
+            return Err(WorkshopError::Request("blocked image host".to_owned()));
+        }
+        let response = ureq::get(&current)
+            .config()
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .call()
+            .map_err(|error| WorkshopError::Request(error.to_string()))?;
+        if response.status().is_redirection() {
+            let location = response.headers().get("location").and_then(|value| value.to_str().ok());
+            current =
+                location.and_then(|value| redirect_target(&current, value)).ok_or_else(|| {
+                    WorkshopError::Request("image redirect is not allowed".to_owned())
+                })?;
+            continue;
+        }
+        let mut body = response.into_body();
+        return body
+            .with_config()
+            .limit(MAX_IMAGE_BYTES)
+            .read_to_vec()
+            .map_err(|error| WorkshopError::Request(error.to_string()));
+    }
+    Err(WorkshopError::Request("too many image redirects".to_owned()))
+}
+
+fn write_image(temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn fetch_image_to(path: &Path, temp: &Path, url: &str) -> bool {
+    let ok = fetch_image(url).is_ok_and(|bytes| write_image(temp, &bytes).is_ok());
+    if ok && preview_ready(temp) {
+        std::fs::rename(temp, path).is_ok()
+    } else {
+        let _ = std::fs::remove_file(temp);
+        false
+    }
+}
+
 pub fn download_description_images(urls: &[String]) {
-    let mut seen = std::collections::HashSet::new();
-    let mut queued: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queued: Vec<(PathBuf, String)> = Vec::new();
     for url in urls {
-        if queued.len() >= 8 || !seen.insert(url.clone()) {
+        if !seen.insert(url.clone()) {
             continue;
         }
         let Some(path) = description_image_path(url) else {
             continue;
         };
-        if preview_ready(&path) {
+        if preview_ready(&path) || !claim(&path) {
             continue;
         }
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let temp = path.with_extension("download");
-        let _ = std::fs::remove_file(&temp);
-        queued.push((path, temp, url.clone()));
+        queued.push((path, url.clone()));
+    }
+    if queued.is_empty() {
+        return;
     }
     for chunk in queued.chunks(8) {
         std::thread::scope(|scope| {
-            for (path, temp, url) in chunk {
+            for (path, url) in chunk {
                 scope.spawn(move || {
-                    let ok = Command::new("curl")
-                        .args([
-                            "-sS",
-                            "-f",
-                            "--max-time",
-                            "15",
-                            "--max-filesize",
-                            "20971520",
-                            "--proto",
-                            "=https",
-                            "-o",
-                        ])
-                        .arg(temp)
-                        .arg("--")
-                        .arg(url)
-                        .status()
-                        .is_ok_and(|status| status.success());
-                    if ok && preview_ready(temp) {
-                        let _ = std::fs::rename(temp, path);
-                    } else {
-                        let _ = std::fs::remove_file(temp);
-                    }
+                    let temp = unique_temp(path);
+                    fetch_image_to(path, &temp, url);
+                    release(path);
                 });
             }
         });
@@ -371,65 +432,45 @@ pub fn prune_image_cache() {
     }
 }
 
-fn preview_job(item: &WorkshopItem) -> Option<(PathBuf, PathBuf, String)> {
+fn preview_job(item: &WorkshopItem) -> Option<(PathBuf, String)> {
     if item.preview_url.is_empty() || !preview_url_allowed(&item.preview_url) {
         return None;
     }
     let path = thumbnail_path(&item.id)?;
-    if preview_ready(&path) {
+    if preview_ready(&path) || !claim(&path) {
         return None;
     }
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let temp = path.with_extension("download");
-    let _ = std::fs::remove_file(&temp);
-    Some((path, temp, thumbnail_url(&item.preview_url)))
+    Some((path, thumbnail_url(&item.preview_url)))
 }
 
-fn fetch_preview(path: &Path, temp: &Path, url: &str) -> bool {
-    let ok = Command::new("curl")
-        .args([
-            "-sS",
-            "-f",
-            "--max-time",
-            "20",
-            "--max-filesize",
-            "20971520",
-            "--proto",
-            "=https",
-            "-o",
-        ])
-        .arg(temp)
-        .arg("--")
-        .arg(url)
-        .status()
-        .is_ok_and(|status| status.success());
-    if ok && preview_ready(temp) {
-        let _ = std::fs::rename(temp, path);
-        true
-    } else {
-        let _ = std::fs::remove_file(temp);
-        false
-    }
-}
-
-pub fn download_preview(item: &WorkshopItem) -> bool {
-    preview_job(item).is_some_and(|(path, temp, url)| fetch_preview(&path, &temp, &url))
+fn fetch_preview(path: &Path, url: &str) -> bool {
+    let temp = unique_temp(path);
+    let ok = fetch_image_to(path, &temp, url);
+    release(path);
+    ok
 }
 
 pub fn download_previews(items: &[WorkshopItem]) {
-    let queued: Vec<(PathBuf, PathBuf, String)> = items.iter().filter_map(preview_job).collect();
+    let queued: Vec<(PathBuf, String)> = items.iter().filter_map(preview_job).collect();
+    if queued.is_empty() {
+        return;
+    }
     for chunk in queued.chunks(8) {
         std::thread::scope(|scope| {
-            for (path, temp, url) in chunk {
+            for (path, url) in chunk {
                 scope.spawn(move || {
-                    fetch_preview(path, temp, url);
+                    fetch_preview(path, url);
                 });
             }
         });
     }
+    prune_image_cache();
 }
+
+pub const DETAILS_BATCH: usize = 50;
 
 pub fn details(ids: &[String]) -> Result<Vec<WorkshopItem>, WorkshopError> {
     if ids.is_empty() {
@@ -438,6 +479,14 @@ pub fn details(ids: &[String]) -> Result<Vec<WorkshopItem>, WorkshopError> {
     if ids.iter().any(|id| !numeric_id(id)) {
         return Err(WorkshopError::Request("invalid Workshop item id".to_owned()));
     }
+    let mut items = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(DETAILS_BATCH) {
+        items.extend(details_batch(chunk)?);
+    }
+    Ok(items)
+}
+
+fn details_batch(ids: &[String]) -> Result<Vec<WorkshopItem>, WorkshopError> {
     let url = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
     let mut form: Vec<(String, String)> = vec![("itemcount".to_owned(), ids.len().to_string())];
     for (index, id) in ids.iter().enumerate() {
@@ -467,9 +516,11 @@ fn parse_required_items(html: &str) -> Vec<String> {
         return Vec::new();
     };
     let rest = &html[start..];
-    let limit = rest.find("<!-- created by").unwrap_or(rest.len()).min(40_000);
-    let end = rest[..limit].char_indices().last().map_or(0, |(index, ch)| index + ch.len_utf8());
-    let block = &rest[..end];
+    let mut limit = rest.find("<!-- created by").unwrap_or(rest.len()).min(40_000);
+    while !rest.is_char_boundary(limit) {
+        limit -= 1;
+    }
+    let block = &rest[..limit];
     let mut ids = Vec::new();
     let mut cursor = 0;
     while cursor < block.len() {
@@ -586,32 +637,16 @@ pub fn creator_name(id: &str) -> Option<String> {
 }
 
 fn get(url: &str) -> Result<String, WorkshopError> {
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-f",
-            "--compressed",
-            "--max-time",
-            "20",
-            "--connect-timeout",
-            "5",
-            "--retry",
-            "2",
-            "--retry-delay",
-            "1",
-            "--retry-all-errors",
-            "-A",
-            "Mozilla/5.0",
-        ])
-        .arg(url)
-        .output()
-        .map_err(|_| WorkshopError::NoCurl)?;
-    if !output.status.success() {
-        return Err(WorkshopError::Request(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let response = ureq::get(url)
+        .config()
+        .https_only(true)
+        .max_redirects(5)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("Mozilla/5.0")
+        .build()
+        .call()
+        .map_err(|error| WorkshopError::Request(error.to_string()))?;
+    response.into_body().read_to_string().map_err(|error| WorkshopError::Request(error.to_string()))
 }
 
 fn parse_browse(html: &str) -> Result<(Vec<WorkshopItem>, u64), WorkshopError> {
@@ -700,19 +735,15 @@ fn encode(text: &str) -> String {
 }
 
 fn post(url: &str, form: &[(String, String)]) -> Result<String, WorkshopError> {
-    let mut command = Command::new("curl");
-    command.arg("-sS").arg("-f").arg("--max-time").arg("15").arg("-X").arg("POST");
-    for (key, value) in form {
-        command.arg("--data-urlencode").arg(format!("{key}={value}"));
-    }
-    command.arg(url);
-    let output = command.output().map_err(|_| WorkshopError::NoCurl)?;
-    if !output.status.success() {
-        return Err(WorkshopError::Request(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let response = ureq::post(url)
+        .config()
+        .https_only(true)
+        .max_redirects(5)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .send_form(form.iter().map(|(key, value)| (key.as_str(), value.as_str())))
+        .map_err(|error| WorkshopError::Request(error.to_string()))?;
+    response.into_body().read_to_string().map_err(|error| WorkshopError::Request(error.to_string()))
 }
 
 fn item_from(value: &Value) -> Option<WorkshopItem> {
@@ -754,8 +785,6 @@ fn item_from(value: &Value) -> Option<WorkshopItem> {
         creator_name: None,
         preview_url: text("preview_url"),
         subscriptions: number("subscriptions"),
-        favorited: number("favorited"),
-        views: number("views"),
         file_size: number("file_size"),
         time_updated: number("time_updated"),
         tags,
