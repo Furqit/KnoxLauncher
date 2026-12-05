@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use knox_launcher::steam_client::{Phase, SteamClient};
@@ -9,8 +10,9 @@ fn fail(message: &str) -> ! {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let cancel_path = args.get(2).map(PathBuf::from);
     let (command, id) = match args.as_slice() {
-        [command, id] => {
+        [command, id, ..] => {
             (command.as_str(), id.parse::<u64>().unwrap_or_else(|_| fail("invalid workshop id")))
         }
         _ => fail("usage: knox-steam <status|install|uninstall> <workshop-id>"),
@@ -36,6 +38,30 @@ fn main() {
             let deadline = Instant::now() + Duration::from_secs(1800);
             let mut last = None;
             loop {
+                if let Some(path) = cancel_path.as_ref()
+                    && path.exists()
+                {
+                    let _ = std::fs::remove_file(path);
+                    client.unsubscribe(id);
+                    let stop = Instant::now() + Duration::from_secs(10);
+                    loop {
+                        client.pump();
+                        match client.phase() {
+                            Some(Phase::Removed) => {
+                                println!("{}", serde_json::json!({"phase": "cancelled"}));
+                                return;
+                            }
+                            Some(Phase::Failed(message)) => {
+                                fail(&format!("could not cancel: {message}"));
+                            }
+                            _ => {}
+                        }
+                        if Instant::now() > stop {
+                            fail("Steam did not cancel the download");
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
                 client.pump();
                 if let Some(phase) = client.phase()
                     && last.as_ref() != Some(&phase)

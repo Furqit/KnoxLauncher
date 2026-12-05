@@ -200,17 +200,23 @@ impl KnoxApp {
                                             .text_color(rgb(MUTED))
                                             .hover(hover_icon)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(download) = this.download.as_ref() {
-                                                    download.cancel.store(true, Ordering::SeqCst);
-                                                }
-                                                this.download = None;
-                                                this.download_open = false;
-                                                if let Some((next_id, next_title)) =
-                                                    this.download_queue.first().cloned()
+                                                let path = if let Some(download) =
+                                                    this.download.as_mut()
                                                 {
-                                                    this.download_queue.remove(0);
-                                                    this.start_download(next_id, next_title, cx);
-                                                }
+                                                    if download.cancel.load(Ordering::SeqCst) {
+                                                        return;
+                                                    }
+                                                    download.cancel.store(true, Ordering::SeqCst);
+                                                    download.stage =
+                                                        Some("Cancelling...".to_owned());
+                                                    crate::ui::downloads::steam_cancel_path(
+                                                        download.seq,
+                                                    )
+                                                } else {
+                                                    return;
+                                                };
+                                                let _ = std::fs::write(path, b"cancel");
+                                                this.message("Cancelling download", cx);
                                                 cx.notify();
                                             }))
                                             .child(icon(div(), 15.).child("close")),

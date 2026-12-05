@@ -3,6 +3,10 @@ use super::*;
 type DownloadOutcome = Result<(PathBuf, Vec<String>), String>;
 type DownloadSlot = Arc<Mutex<Option<DownloadOutcome>>>;
 
+pub(in crate::ui) fn steam_cancel_path(seq: u64) -> PathBuf {
+    std::env::temp_dir().join(format!("knox-steam-cancel-{}-{seq}", std::process::id()))
+}
+
 impl KnoxApp {
     pub(super) fn start_download(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         if !id.bytes().all(|value| value.is_ascii_digit()) {
@@ -30,9 +34,13 @@ impl KnoxApp {
             self.message(format!("Queued behind {}", active.title), cx);
             return;
         }
+        let steam_ready = self.steam_install_ready();
+        if steam_ready && !crate::steam_bridge::running() {
+            self.message("Steam is not running. Launch Steam to download Workshop mods.", cx);
+            return;
+        }
         let settings = self.session.settings.clone();
         let mods_root = self.session.install.as_ref().map(|install| install.cache_dir.join("mods"));
-        let steam_ready = self.steam_install_ready();
         let steam_lib = self.session.install.as_ref().and_then(crate::steam_bridge::steam_lib_dir);
         let progress = Arc::new(Mutex::new((0u64, 0u64)));
         let stage = Arc::new(Mutex::new(None::<String>));
@@ -42,6 +50,8 @@ impl KnoxApp {
         let slot: DownloadSlot = Arc::new(Mutex::new(None));
         self.download_seq = self.download_seq.wrapping_add(1);
         let seq = self.download_seq;
+        let cancel_path = steam_cancel_path(seq);
+        let _ = std::fs::remove_file(&cancel_path);
         self.download = Some(DownloadUi {
             seq,
             id: id.clone(),
@@ -78,6 +88,7 @@ impl KnoxApp {
                             match crate::steam_bridge::install(
                                 &id,
                                 steam_lib.as_deref(),
+                                Some(cancel_path.as_path()),
                                 &worker_cancel,
                                 |done, total| {
                                     if let Ok(mut state) = steam_progress.lock() {
@@ -136,6 +147,7 @@ impl KnoxApp {
                         .map(|path| (path, workshop::required_items(&id).unwrap_or_default()))
                         .map_err(|error| error.to_string())
                     })();
+                    let _ = std::fs::remove_file(&cancel_path);
                     if let Ok(mut slot) = worker_slot.lock() {
                         *slot = Some(outcome);
                     }
@@ -312,6 +324,8 @@ impl KnoxApp {
         if self.download.as_ref().map(|download| download.seq) != Some(seq) {
             return;
         }
+        let cancelled =
+            self.download.as_ref().is_some_and(|download| download.cancel.load(Ordering::SeqCst));
         let mut title =
             self.download.as_ref().map_or_else(String::new, |download| download.title.clone());
         let id = self.download.as_ref().map_or_else(String::new, |download| download.id.clone());
@@ -332,6 +346,12 @@ impl KnoxApp {
                 true
             }
             Err(error) => {
+                if cancelled && error.to_ascii_lowercase().contains("cancelled") {
+                    self.download = None;
+                    self.message("Download cancelled", cx);
+                    self.start_queued_download(cx);
+                    return;
+                }
                 self.message(format!("Download failed: {error}"), cx);
                 title = format!("{title}: {error}");
                 false
@@ -361,6 +381,10 @@ impl KnoxApp {
                     .push((dependency.clone(), format!("Required item {dependency}")));
             }
         }
+        self.start_queued_download(cx);
+    }
+
+    fn start_queued_download(&mut self, cx: &mut Context<Self>) {
         if let Some((next_id, next_title)) = self.download_queue.first().cloned() {
             self.download_queue.remove(0);
             self.start_download(next_id, next_title, cx);
@@ -381,6 +405,7 @@ impl KnoxApp {
         let error = download.error.clone();
         let stage = download.stage.clone();
         let cancel_flag = download.cancel.clone();
+        let cancel_path = steam_cancel_path(download.seq);
         let paused_ui = download.paused_ui;
         let remaining = if download.speed > 1.0 && download.total > download.done {
             let seconds = ((download.total - download.done) as f64 / download.speed) as u64;
@@ -756,16 +781,16 @@ impl KnoxApp {
                                     .text_color(rgb(0xffdad7))
                                     .hover(hover_dim)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        cancel_flag.store(true, Ordering::SeqCst);
-                                        this.download = None;
-                                        this.download_open = false;
-                                        if let Some((next_id, next_title)) =
-                                            this.download_queue.first().cloned()
-                                        {
-                                            this.download_queue.remove(0);
-                                            this.start_download(next_id, next_title, cx);
+                                        if cancel_flag.load(Ordering::SeqCst) {
+                                            return;
                                         }
-                                        this.message("Download cancelled", cx);
+                                        cancel_flag.store(true, Ordering::SeqCst);
+                                        let _ = std::fs::write(&cancel_path, b"cancel");
+                                        if let Some(download) = this.download.as_mut() {
+                                            download.stage = Some("Cancelling...".to_owned());
+                                        }
+                                        this.message("Cancelling download", cx);
+                                        cx.notify();
                                     }))
                                     .child(icon(div(), 14.).child("close"))
                                     .child("Cancel download"),

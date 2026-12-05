@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,6 +16,40 @@ pub fn helper() -> Option<PathBuf> {
 #[must_use]
 pub fn available() -> bool {
     helper().is_some()
+}
+
+#[must_use]
+pub fn running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(home) = crate::model::home_dir() else {
+            return false;
+        };
+        let pid_files = [
+            home.join(".steam/steam.pid"),
+            home.join(".steam/root/steam.pid"),
+            home.join(".local/share/Steam/steam.pid"),
+            home.join(".var/app/com.valvesoftware.Steam/.steam/steam.pid"),
+        ];
+        pid_files.into_iter().any(|path| {
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+                .is_some_and(|pid| Path::new("/proc").join(pid.to_string()).exists())
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("tasklist").args(["/FI", "IMAGENAME eq steam.exe", "/NH"]).output().is_ok_and(
+            |output| {
+                String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("steam.exe")
+            },
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        false
+    }
 }
 
 #[must_use]
@@ -52,19 +86,24 @@ fn apply_library_path(command: &mut Command, lib_dir: Option<&std::path::Path>) 
 
 pub fn install(
     id: &str,
-    lib_dir: Option<&std::path::Path>,
+    lib_dir: Option<&Path>,
+    cancel_path: Option<&Path>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
     let helper = helper().ok_or_else(|| "Steam helper is not installed".to_owned())?;
     let mut command = Command::new(helper);
-    command.arg("install").arg(id).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.arg("install").arg(id);
+    if let Some(path) = cancel_path {
+        command.arg(path);
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
     apply_library_path(&mut command, lib_dir);
     let mut child =
         command.spawn().map_err(|error| format!("Cannot start the Steam helper: {error}"))?;
     let stdout = child.stdout.take().ok_or_else(|| "Steam helper produced no output".to_owned())?;
     for line in BufReader::new(stdout).lines() {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) && cancel_path.is_none() {
             let _ = child.kill();
             let _ = child.wait();
             return Err("cancelled".to_owned());
@@ -81,6 +120,10 @@ pub fn install(
                 let path = value["path"].as_str().unwrap_or_default().to_owned();
                 let _ = child.wait();
                 return Ok(PathBuf::from(path));
+            }
+            "cancelled" => {
+                let _ = child.wait();
+                return Err("cancelled".to_owned());
             }
             "error" => {
                 let message = value["message"]
