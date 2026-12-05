@@ -461,33 +461,133 @@ impl KnoxApp {
                                                 return;
                                             }
                                             this.steamcmd_installing = true;
-                                            this.steamcmd_stage = "Installing SteamCMD".to_owned();
                                             this.steamcmd_progress = 0.0;
+                                            this.steamcmd_stage =
+                                                "Downloading SteamCMD".to_owned();
                                             cx.notify();
+
+                                            let progress = Arc::new(Mutex::new(
+                                                steamcmd::InstallProgress {
+                                                    stage: steamcmd::InstallStage::Download,
+                                                    done: 0,
+                                                    total: 0,
+                                                },
+                                            ));
+                                            let finished = Arc::new(AtomicBool::new(false));
+                                            let slot: Arc<
+                                                Mutex<Option<Result<PathBuf, String>>>,
+                                            > = Arc::new(Mutex::new(None));
+                                            let worker_progress = progress.clone();
+                                            let worker_finished = finished.clone();
+                                            let worker_slot = slot.clone();
                                             cx.spawn(async move |this, cx| {
-                                                let result = cx
-                                                    .background_executor()
-                                                    .spawn(
-                                                        async move { crate::steamcmd::install() },
-                                                    )
-                                                    .await;
-                                                let _ = this.update(cx, |this, cx| {
-                                                    this.steamcmd_installing = false;
-                                                    match result {
-                                                        Ok(path) => {
-                                                            this.session.settings.steamcmd =
-                                                                Some(path);
-                                                            let _ = this.session.settings.save();
-                                                            this.message("SteamCMD installed", cx);
+                                                cx.background_executor()
+                                                    .spawn(async move {
+                                                        let mut report = |state| {
+                                                            if let Ok(mut current) =
+                                                                worker_progress.lock()
+                                                            {
+                                                                *current = state;
+                                                            }
+                                                        };
+                                                        let result =
+                                                            steamcmd::install_with_progress(
+                                                                &mut report,
+                                                            )
+                                                            .map_err(|error| {
+                                                                error.to_string()
+                                                            });
+                                                        if let Ok(mut slot) = worker_slot.lock()
+                                                        {
+                                                            *slot = Some(result);
                                                         }
-                                                        Err(error) => this.fail(
-                                                            "SteamCMD install failed",
-                                                            &error,
-                                                            cx,
-                                                        ),
+                                                        worker_finished
+                                                            .store(true, Ordering::SeqCst);
+                                                    })
+                                                    .detach();
+
+                                                loop {
+                                                    let Ok(state) =
+                                                        progress.lock().map(|state| *state)
+                                                    else {
+                                                        continue;
+                                                    };
+                                                    let is_finished =
+                                                        finished.load(Ordering::SeqCst);
+                                                    let _ = this.update(cx, |this, cx| {
+                                                        let before = (
+                                                            this.steamcmd_progress,
+                                                            this.steamcmd_stage.clone(),
+                                                            this.steamcmd_installing,
+                                                        );
+                                                        this.steamcmd_progress =
+                                                            state.fraction();
+                                                        this.steamcmd_stage =
+                                                            state.label().to_owned();
+                                                        if is_finished {
+                                                            this.steamcmd_installing = false;
+                                                            let outcome = slot
+                                                                .lock()
+                                                                .ok()
+                                                                .and_then(|mut slot| {
+                                                                    slot.take()
+                                                                });
+                                                            let ok = match outcome {
+                                                                Some(Ok(path)) => {
+                                                                    this.steamcmd_path =
+                                                                        Some(path.clone());
+                                                                    this.session
+                                                                        .settings
+                                                                        .steamcmd =
+                                                                        Some(path);
+                                                                    this.refresh_detection();
+                                                                    if let Err(error) = this
+                                                                        .session
+                                                                        .settings
+                                                                        .save()
+                                                                    {
+                                                                        this.fail(
+                                                                            "SteamCMD installed, could not save",
+                                                                            &error,
+                                                                            cx,
+                                                                        );
+                                                                    } else {
+                                                                        this.message(
+                                                                            "SteamCMD installed",
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                    true
+                                                                }
+                                                                Some(Err(error)) => {
+                                                                    this.fail(
+                                                                        "SteamCMD install failed",
+                                                                        &error,
+                                                                        cx,
+                                                                    );
+                                                                    false
+                                                                }
+                                                                None => false,
+                                                            };
+                                                            this.steamcmd_progress =
+                                                                if ok { 1.0 } else { 0.0 };
+                                                        }
+                                                        let after = (
+                                                            this.steamcmd_progress,
+                                                            this.steamcmd_stage.clone(),
+                                                            this.steamcmd_installing,
+                                                        );
+                                                        if before != after || is_finished {
+                                                            cx.notify();
+                                                        }
+                                                    });
+                                                    if is_finished {
+                                                        break;
                                                     }
-                                                    cx.notify();
-                                                });
+                                                    cx.background_executor()
+                                                        .timer(Duration::from_millis(100))
+                                                        .await;
+                                                }
                                             })
                                             .detach();
                                         }

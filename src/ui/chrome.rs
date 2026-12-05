@@ -191,6 +191,10 @@ impl KnoxApp {
         Some(
             div()
                 .id("toast")
+                .role(match toast.kind {
+                    ToastKind::Info => gpui_kit::Role::Status,
+                    ToastKind::Warning | ToastKind::Error => gpui_kit::Role::Alert,
+                })
                 .flex()
                 .items_start()
                 .gap_3()
@@ -213,6 +217,18 @@ impl KnoxApp {
                         cx.notify();
                     }),
                 ))
+                .into_any_element(),
+        )
+    }
+
+    pub(in crate::ui) fn render_toast_layer(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let toast = self.render_toast(cx)?;
+        Some(
+            deferred(div().absolute().right(px(16.)).bottom(px(36.)).w(px(380.)).child(toast))
+                .with_priority(300)
                 .into_any_element(),
         )
     }

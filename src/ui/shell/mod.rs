@@ -165,10 +165,19 @@ impl KnoxApp {
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
+        if kind != ToastKind::Error
+            && self.toast.as_ref().is_some_and(|toast| toast.kind == ToastKind::Error)
+        {
+            return;
+        }
         self.toast_seq = self.toast_seq.wrapping_add(1);
         let seq = self.toast_seq;
+        let transient = kind != ToastKind::Error;
         self.toast = Some(Toast { seq, message: text.into(), kind });
         cx.notify();
+        if !transient {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {

@@ -27,7 +27,11 @@ impl Render for KnoxApp {
             );
         }
         if self.screen == Screen::Setup {
-            return self.render_setup(window, cx).into_any_element();
+            let mut root = div().relative().size_full().child(self.render_setup(window, cx));
+            if let Some(toast) = self.render_toast_layer(cx) {
+                root = root.child(toast);
+            }
+            return root.into_any_element();
         }
         if !self.game_watch_started {
             self.game_watch_started = true;
@@ -368,11 +372,8 @@ impl Render for KnoxApp {
         if self.confirm.is_some() {
             root = root.child(surface_in("modal-confirm", 160, 8., self.render_confirm(cx)));
         }
-        if let Some(toast) = self.render_toast(cx) {
-            root = root.child(
-                deferred(div().absolute().right(px(16.)).bottom(px(36.)).w(px(380.)).child(toast))
-                    .with_priority(300),
-            );
+        if let Some(toast) = self.render_toast_layer(cx) {
+            root = root.child(toast);
         }
         root.into_any_element()
     }
