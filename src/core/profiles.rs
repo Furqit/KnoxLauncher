@@ -12,13 +12,15 @@ pub struct ModProfile {
     pub loader: LoaderKind,
     pub mods: Vec<String>,
     #[serde(default)]
+    pub workshop_ids: Vec<String>,
+    #[serde(default)]
     pub last_used: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Store {
+pub struct ProfileStore {
     pub schema: u32,
     #[serde(default)]
     pub active: Option<String>,
@@ -26,31 +28,55 @@ pub struct Store {
     pub profiles: Vec<ModProfile>,
 }
 
-impl Default for Store {
+impl Default for ProfileStore {
     fn default() -> Self {
         Self { schema: SCHEMA, active: None, profiles: Vec::new() }
     }
 }
 
 #[must_use]
-pub fn load() -> Store {
-    let Some(path) = path() else {
-        return Store::default();
+pub fn load() -> (ProfileStore, Option<String>) {
+    path().map_or_else(|| (ProfileStore::default(), None), |path| read_store(&path))
+}
+
+fn read_store(path: &std::path::Path) -> (ProfileStore, Option<String>) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return (ProfileStore::default(), None);
+        }
+        Err(error) => {
+            return (
+                ProfileStore::default(),
+                Some(format!("Could not read {}: {error}", path.display())),
+            );
+        }
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Store::default();
-    };
-    match serde_json::from_str::<Store>(&text) {
-        Ok(store) if store.schema == SCHEMA => store,
-        _ => {
-            let backup = path.with_extension("json.corrupt");
-            let _ = std::fs::rename(&path, backup);
-            Store::default()
+    match serde_json::from_str::<ProfileStore>(&text) {
+        Ok(store) if store.schema == SCHEMA => (store, None),
+        Ok(store) => {
+            let note = format!(
+                "{} was saved by a newer Knox (schema {}); keeping it untouched",
+                path.display(),
+                store.schema
+            );
+            (ProfileStore::default(), Some(keep_backup(path, "newer", note)))
+        }
+        Err(error) => {
+            let note = format!("{} is damaged ({error})", path.display());
+            (ProfileStore::default(), Some(keep_backup(path, "corrupt", note)))
         }
     }
 }
 
-pub fn save(store: &Store) -> io::Result<()> {
+fn keep_backup(path: &std::path::Path, tag: &str, note: String) -> String {
+    match crate::store::backup_copy(path, tag) {
+        Ok(backup) => format!("{note}; a copy is at {}", backup.display()),
+        Err(error) => format!("{note}; could not save a copy: {error}"),
+    }
+}
+
+pub fn save(store: &ProfileStore) -> io::Result<()> {
     let Some(path) = path() else {
         return Err(io::Error::other("no config directory"));
     };
@@ -88,6 +114,8 @@ struct SharePayload {
     loader: LoaderKind,
     #[serde(rename = "m")]
     mods: Vec<String>,
+    #[serde(default, rename = "w")]
+    workshop_ids: Vec<String>,
 }
 
 pub fn encode_share(profile: &ModProfile) -> io::Result<String> {
@@ -96,6 +124,7 @@ pub fn encode_share(profile: &ModProfile) -> io::Result<String> {
         name: profile.name.clone(),
         loader: profile.loader,
         mods: profile.mods.clone(),
+        workshop_ids: profile.workshop_ids.clone(),
     };
     let json = serde_json::to_vec(&payload).map_err(io::Error::other)?;
     let mut raw = Vec::with_capacity(SHARE_MAGIC.len() + 1 + json.len());
@@ -112,6 +141,15 @@ pub fn encode_share(profile: &ModProfile) -> io::Result<String> {
 fn valid_mod_id(id: &str) -> bool {
     !id.is_empty()
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+fn valid_workshop_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn dedupe(ids: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
 }
 
 fn decode_packed(code: &str) -> io::Result<ModProfile> {
@@ -147,11 +185,18 @@ fn decode_packed(code: &str) -> io::Result<ModProfile> {
             format!("that share code contains an invalid mod id: {bad}"),
         ));
     }
+    if let Some(bad) = payload.workshop_ids.iter().find(|id| !valid_workshop_id(id)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("that share code contains an invalid Workshop id: {bad}"),
+        ));
+    }
     Ok(ModProfile {
         id: String::new(),
         name: payload.name,
         loader: payload.loader,
-        mods: payload.mods,
+        mods: dedupe(payload.mods),
+        workshop_ids: dedupe(payload.workshop_ids),
         last_used: None,
         description: None,
     })
@@ -160,13 +205,21 @@ fn decode_packed(code: &str) -> io::Result<ModProfile> {
 pub fn decode_share(text: &str) -> io::Result<ModProfile> {
     let text = text.trim();
     if text.starts_with('{') {
-        let profile: ModProfile = serde_json::from_str(text).map_err(io::Error::other)?;
+        let mut profile: ModProfile = serde_json::from_str(text).map_err(io::Error::other)?;
         if let Some(bad) = profile.mods.iter().find(|id| !valid_mod_id(id)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("that profile contains an invalid mod id: {bad}"),
             ));
         }
+        if let Some(bad) = profile.workshop_ids.iter().find(|id| !valid_workshop_id(id)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("that profile contains an invalid Workshop id: {bad}"),
+            ));
+        }
+        profile.mods = dedupe(profile.mods);
+        profile.workshop_ids = dedupe(profile.workshop_ids);
         return Ok(profile);
     }
     decode_packed(text)

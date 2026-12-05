@@ -157,6 +157,9 @@ impl KnoxApp {
                             let tag = format!("profile-pick:{id}");
                             move || tag
                         })
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(format!("Load profile {}", profile.name))
+                        .aria_selected(is_active)
                         .interactive()
                         .flex()
                         .items_center()
@@ -233,6 +236,8 @@ impl KnoxApp {
                         sans(div(), 11.)
                             .id("profile-menu-new")
                             .tag(|| "profile-menu-new".to_string())
+                            .role(gpui_kit::Role::Button)
+                            .aria_label("New profile")
                             .interactive()
                             .flex_1()
                             .flex()
@@ -249,7 +254,7 @@ impl KnoxApp {
                                 let suggested =
                                     format!("Profile {}", this.session.profiles.len() + 1);
                                 this.profile_rename = None;
-                                this.profile_copy = true;
+                                this.profile_copy = false;
                                 this.profile_input = None;
                                 this.profile_dialog = Some(suggested);
                                 this.profile_menu = false;
@@ -263,6 +268,8 @@ impl KnoxApp {
                         sans(div(), 11.)
                             .id("profile-menu-manage")
                             .tag(|| "profile-menu-manage".to_string())
+                            .role(gpui_kit::Role::Button)
+                            .aria_label("Manage profiles")
                             .interactive()
                             .flex_1()
                             .flex()

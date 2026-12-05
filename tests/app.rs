@@ -142,30 +142,6 @@ fn toggle_should_enable_then_disable_a_server_mod_without_a_backup() {
 }
 
 #[test]
-fn export_profile_should_hash_only_enabled_mod_jars() {
-    let temp = TempDir::new().expect("tempdir");
-    let cache = temp.path().join("Zomboid");
-    write_list(&cache, "mods/default.txt", "VERSION = 1,\n\nmods\n{\n    mod = Alpha,\n}\n");
-    write_mod(&cache, "Alpha", true);
-    write_mod(&cache, "Beta", true);
-    let session = Session::with_env(env(temp.path()));
-
-    let profile = session.export_profile().expect("export profile");
-    let again = session.export_profile().expect("export again");
-
-    assert_eq!(profile.schema, knox_launcher::profile::SCHEMA);
-    assert_eq!(profile.id, again.id);
-    assert_eq!(profile.name, "New game");
-    assert_eq!(profile.target, cache.join("mods/default.txt"));
-    assert_eq!(profile.loader, LoaderKind::Vanilla);
-    assert_eq!(profile.loader_version, None);
-    assert_eq!(profile.jars.len(), 1);
-    assert_eq!(profile.jars[0].path, cache.join("mods/Alpha/media/java/Alpha.jar"));
-    assert_eq!(profile.jars[0].sha256.len(), 64);
-    assert!(profile.jars[0].sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
-}
-
-#[test]
 fn select_target_should_report_a_missing_required_mod_as_a_block() {
     let temp = TempDir::new().expect("tempdir");
     let cache = temp.path().join("Zomboid");
@@ -221,7 +197,10 @@ fn cli_export_should_write_a_profile_for_the_selected_target() {
     fs::write(detect.manual[0].join("ProjectZomboid64.json"), GAME_CONFIG)
         .expect("write game config");
     let cache = temp.path().join("Zomboid");
-    let target = write_list(&cache, "mods/default.txt", "VERSION = 1,\n\nmods\n{\n}\n");
+    let target =
+        write_list(&cache, "mods/default.txt", "VERSION = 1,\n\nmods\n{\n    mod = Alpha,\n}\n");
+    write_mod(&cache, "Alpha", true);
+    write_mod(&cache, "Beta", true);
     let out = temp.path().join("profile.json");
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_knox-dev"))
@@ -239,4 +218,9 @@ fn cli_export_should_write_a_profile_for_the_selected_target() {
     let profile = knox_launcher::profile::load(&out).expect("load exported profile");
     assert_eq!(profile.target, target);
     assert_eq!(profile.loader, LoaderKind::Vanilla);
+    assert_eq!(profile.name, "New game");
+    assert_eq!(profile.jars.len(), 1);
+    assert_eq!(profile.jars[0].path, cache.join("mods/Alpha/media/java/Alpha.jar"));
+    assert_eq!(profile.jars[0].sha256.len(), 64);
+    assert!(profile.jars[0].sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
 }

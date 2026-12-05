@@ -41,6 +41,12 @@ impl Report {
     }
 }
 
+#[must_use]
+pub fn incompatible(first: &InstalledMod, second: &InstalledMod) -> bool {
+    first.incompatible.iter().any(|id| id == &second.id)
+        || second.incompatible.iter().any(|id| id == &first.id)
+}
+
 pub fn validate(
     list: &ActiveList,
     mods: &[InstalledMod],
@@ -112,10 +118,7 @@ pub fn validate(
             continue;
         }
         for second in mods.iter().skip(index + 1) {
-            if !enabled.contains(second.id.as_str())
-                || !first.incompatible.iter().any(|id| id == &second.id)
-                || !second.incompatible.iter().any(|id| id == &first.id)
-            {
+            if !enabled.contains(second.id.as_str()) || !incompatible(first, second) {
                 continue;
             }
             issues.push(Issue {
@@ -124,7 +127,7 @@ pub fn validate(
                     first: first.id.clone(),
                     second: second.id.clone(),
                 },
-                message: format!("`{}` and `{}` mark each other incompatible", first.id, second.id),
+                message: format!("`{}` and `{}` are incompatible", first.id, second.id),
                 fixes: vec![format!("disable `{}`", first.id), format!("disable `{}`", second.id)],
             });
         }

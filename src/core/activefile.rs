@@ -32,17 +32,16 @@ struct Open<'a> {
     body_start: usize,
 }
 
-struct Block<'a> {
+struct Block {
     body_start: usize,
     body_end: usize,
-    preserved: Vec<&'a str>,
 }
 
-struct Scan<'a> {
+struct Scan {
     version: u32,
     mods: Vec<String>,
     maps: Vec<String>,
-    mods_block: Option<Block<'a>>,
+    mods_block: Option<Block>,
     maps_header_start: Option<usize>,
 }
 
@@ -62,7 +61,7 @@ fn lines(input: &str) -> impl Iterator<Item = Line<'_>> {
     })
 }
 
-fn scan(input: &str) -> Result<Scan<'_>, ActiveListError> {
+fn scan(input: &str) -> Result<Scan, ActiveListError> {
     let mut version = None;
     let mut mods = Vec::new();
     let mut maps = Vec::new();
@@ -71,16 +70,12 @@ fn scan(input: &str) -> Result<Scan<'_>, ActiveListError> {
     let mut pending: Option<(&str, usize)> = None;
     let mut open: Vec<Open<'_>> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
-    let mut preserved: Vec<&str> = Vec::new();
 
     for (index, line) in lines(input).enumerate() {
         let trimmed = line.text.trim();
         let current = open.last().map_or("", |block| block.name);
 
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            if current == "mods" {
-                preserved.push(line.text);
-            }
             continue;
         }
 
@@ -99,11 +94,7 @@ fn scan(input: &str) -> Result<Scan<'_>, ActiveListError> {
         if trimmed == "}" {
             if let Some(block) = open.pop() {
                 if block.name == "mods" {
-                    mods_block = Some(Block {
-                        body_start: block.body_start,
-                        body_end: line.start,
-                        preserved: std::mem::take(&mut preserved),
-                    });
+                    mods_block = Some(Block { body_start: block.body_start, body_end: line.start });
                 } else if block.name == "maps" {
                     maps_header_start = Some(block.header_start);
                 }
@@ -123,9 +114,12 @@ fn scan(input: &str) -> Result<Scan<'_>, ActiveListError> {
             let value = value.trim();
             let value = value.strip_suffix(',').unwrap_or(value).trim();
             match current {
-                "mods" if key.trim() == "mod" => mods.push(value.to_owned()),
+                "mods" if key.trim() == "mod" => {
+                    if let Some((id, _)) = mod_entry(line.text) {
+                        mods.push(id);
+                    }
+                }
                 "maps" if key.trim() == "map" => maps.push(value.to_owned()),
-                "mods" => preserved.push(line.text),
                 _ => {}
             }
             continue;
@@ -150,23 +144,77 @@ fn eol(input: &str) -> &'static str {
     if input.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
+fn mod_entry(text: &str) -> Option<(String, Option<String>)> {
+    let (key, value) = text.trim().split_once('=')?;
+    if key.trim() != "mod" {
+        return None;
+    }
+    let comment_at = value.find("//").or_else(|| value.find('#'));
+    let (raw_id, comment) = match comment_at {
+        Some(at) => (&value[..at], Some(value[at..].trim_end().to_owned())),
+        None => (value, None),
+    };
+    let id = raw_id.trim().trim_end_matches(',').trim();
+    if id.is_empty() {
+        return None;
+    }
+    Some((id.to_owned(), comment.filter(|comment| !comment.is_empty())))
+}
+
+fn dedupe(ids: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.iter().filter(|id| seen.insert(id.as_str())).cloned().collect()
+}
+
 pub fn parse(input: &str) -> Result<ActiveList, ActiveListError> {
     let scan = scan(input)?;
-    Ok(ActiveList { version: scan.version, mods: scan.mods, maps: scan.maps })
+    Ok(ActiveList { version: scan.version, mods: dedupe(&scan.mods), maps: scan.maps })
 }
 
 pub fn replace_mods(original: &str, mods: &[String]) -> Result<String, ActiveListError> {
     let scan = scan(original)?;
     let eol = eol(original);
+    let mods = dedupe(mods);
     let generated: Vec<String> = mods.iter().map(|id| format!("    mod = {id},")).collect();
 
     if let Some(block) = scan.mods_block {
-        let mut body = String::new();
-        for line in &generated {
-            body.push_str(line);
-            body.push_str(eol);
+        let mut entries: Vec<(String, Vec<&str>, Option<String>)> = Vec::new();
+        let mut pending: Vec<&str> = Vec::new();
+        for line in lines(&original[block.body_start..block.body_end]) {
+            if let Some((id, comment)) = mod_entry(line.text) {
+                if let Some(entry) = entries.iter_mut().find(|(existing, ..)| existing == &id) {
+                    entry.1.append(&mut pending);
+                    if entry.2.is_none() {
+                        entry.2 = comment;
+                    }
+                } else {
+                    entries.push((id, std::mem::take(&mut pending), comment));
+                }
+            } else {
+                pending.push(line.text);
+            }
         }
-        for line in block.preserved {
+        let mut body = String::new();
+        for id in &mods {
+            if let Some((_, leading, comment)) =
+                entries.iter().find(|(existing, ..)| existing == id)
+            {
+                for line in leading {
+                    body.push_str(line);
+                    body.push_str(eol);
+                }
+                body.push_str(&format!("    mod = {id},"));
+                if let Some(comment) = comment {
+                    body.push(' ');
+                    body.push_str(comment);
+                }
+                body.push_str(eol);
+            } else {
+                body.push_str(&format!("    mod = {id},"));
+                body.push_str(eol);
+            }
+        }
+        for line in pending {
             body.push_str(line);
             body.push_str(eol);
         }

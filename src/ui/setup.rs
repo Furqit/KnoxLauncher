@@ -43,6 +43,13 @@ impl KnoxApp {
                     this.setup_progress = progress;
                     if done == 4 {
                         this.setup_step = 1;
+                        if this.session.install.is_some()
+                            && this.session.active_profile().is_none()
+                            && this.session.profiles.is_empty()
+                            && let Err(error) = this.session.save_current_profile("Default", true)
+                        {
+                            this.fail("Could not create the initial profile", &error, cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -311,7 +318,7 @@ impl KnoxApp {
                     } else {
                         format!("v{loader_version} detected")
                     },
-                    "Manage".to_owned(),
+                    String::new(),
                 ),
                 (
                     "SteamCMD".to_owned(),
@@ -336,7 +343,7 @@ impl KnoxApp {
                         "Unset · Import a save modlist or create a profile".to_owned()
                     }),
                     if active_profile.is_some() {
-                        "Change".to_owned()
+                        "Import".to_owned()
                     } else {
                         "Create".to_owned()
                     },
@@ -394,7 +401,9 @@ impl KnoxApp {
                                         ),
                                 ),
                         )
-                        .child(if index == 4 && active_profile.is_none() {
+                        .child(if index == 2 {
+                            div()
+                        } else if index == 4 && active_profile.is_none() {
                             div()
                                 .flex()
                                 .items_center()
@@ -455,7 +464,7 @@ impl KnoxApp {
                                     .hover(hover_surface)
                                     .on_click(cx.listener(move |this, _, _, cx| match index {
                                         0 | 1 => this.change_game_dir(cx),
-                                        2 => this.go(Screen::Settings, cx),
+                                        4 => this.import_profiles(cx),
                                         3 => {
                                             if this.steamcmd_installing {
                                                 return;
@@ -591,7 +600,7 @@ impl KnoxApp {
                                             })
                                             .detach();
                                         }
-                                        _ => this.go(Screen::Profiles, cx),
+                                        _ => {}
                                     }))
                                     .child(action_kind),
                             )
@@ -684,21 +693,24 @@ impl KnoxApp {
             .text_color(rgb(TEXT))
             .font_family("Commissioner")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.profile_dialog.is_some() {
-                    this.profile_dialog = None;
-                    this.profile_input = None;
-                    cx.notify();
+                if event.keystroke.key == "escape" {
+                    if this.profile_dialog.is_some() {
+                        this.profile_dialog = None;
+                        this.profile_input = None;
+                        cx.notify();
+                    } else if this.profile_share.is_some() {
+                        this.close_profile_share(cx);
+                    }
                 }
             }))
             .child(header)
             .child(body);
         if self.profile_dialog.is_some() {
-            root = root.child(surface_in(
-                "modal-profile-setup",
-                200,
-                8.,
-                self.render_profile_dialog(cx),
-            ));
+            root = root.child(self.render_profile_dialog(cx));
+        }
+        if self.profile_share.is_some() {
+            self.ensure_profile_share_input(window, cx);
+            root = root.child(self.render_profile_share(cx));
         }
         root
     }

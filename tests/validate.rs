@@ -25,8 +25,6 @@ fn installed(id: &str, loader: LoaderKind) -> InstalledMod {
         incompatible: Vec::new(),
         load_after: Vec::new(),
         load_before: Vec::new(),
-        version_min: None,
-        version_max: None,
         author: None,
         description: None,
         version: None,
@@ -70,6 +68,20 @@ fn validate_should_block_mutual_incompatible_pair() {
     let mut second = installed("Second", LoaderKind::Vanilla);
     first.incompatible.push("Second".to_owned());
     second.incompatible.push("First".to_owned());
+
+    let report = validate(&list(&["First", "Second"]), &[first, second], LoaderKind::Vanilla, &[]);
+
+    assert!(!report.can_launch());
+    assert_eq!(blocks(&report.issues), 1);
+    assert!(report.issues[0].message.contains("First"));
+    assert!(report.issues[0].message.contains("Second"));
+}
+
+#[test]
+fn validate_should_block_a_one_sided_incompatible_declaration() {
+    let mut first = installed("First", LoaderKind::Vanilla);
+    let second = installed("Second", LoaderKind::Vanilla);
+    first.incompatible.push("Second".to_owned());
 
     let report = validate(&list(&["First", "Second"]), &[first, second], LoaderKind::Vanilla, &[]);
 

@@ -12,6 +12,8 @@ impl KnoxApp {
         close_detail: bool,
         cx: &mut Context<Self>,
     ) {
+        let mod_id = self.session.installed_id_for(&id).unwrap_or_else(|| id.clone());
+        let shared = self.session.other_profile_uses(&mod_id);
         let (kind, body) = match local {
             Some(dir) => (
                 ConfirmKind::Local { id, dir },
@@ -22,7 +24,16 @@ impl KnoxApp {
                 "This removes the Workshop item from your library and cannot be undone.",
             ),
         };
-        self.open_confirm(kind, name, "Uninstall", body, success, failure, close_detail, cx);
+        let (verb, body, success) = if shared {
+            (
+                "Remove from profile",
+                "This removes the mod from the active profile but keeps it for other profiles.",
+                "Removed from profile",
+            )
+        } else {
+            ("Uninstall", body, success)
+        };
+        self.open_confirm(kind, name, verb, body, success, failure, close_detail, cx);
     }
 
     pub(in crate::ui) fn confirm_uninstall_selected(&mut self, cx: &mut Context<Self>) {
@@ -41,12 +52,24 @@ impl KnoxApp {
             return;
         }
         let count = items.len();
+        let shared = items.iter().any(|(id, _)| {
+            let mod_id = self.session.installed_id_for(id).unwrap_or_else(|| id.clone());
+            self.session.other_profile_uses(&mod_id)
+        });
+        let (body, success) = if shared {
+            (
+                "Shared mods are removed from the active profile and kept for other profiles. The rest are uninstalled.",
+                "Removed selected mods",
+            )
+        } else {
+            ("This deletes the selected mods and cannot be undone.", "Uninstalled selected mods")
+        };
         self.open_confirm(
             ConfirmKind::Bulk { items },
             &format!("{count} selected mods"),
             "Uninstall",
-            "This deletes the selected mods and cannot be undone.",
-            "Uninstalled selected mods",
+            body,
+            success,
             "Could not uninstall selected mods",
             false,
             cx,
@@ -133,44 +156,23 @@ impl KnoxApp {
         }
     }
 
-    pub(in crate::ui) fn render_confirm(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(in crate::ui) fn render_confirm(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let confirm = self.confirm.as_ref().expect("confirm dialog");
         let title = confirm.title.clone();
         let body = confirm.body.clone();
+        let focus = self.dialog_focus.clone().expect("dialog focus");
 
-        div()
-            .id("confirm-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("confirm-dialog")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(460.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
+        modal(
+            "confirm",
+            460.,
+            None,
+            &focus,
+            cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog
                     .child(
                         div()
                             .flex()
@@ -242,7 +244,8 @@ impl KnoxApp {
                                     }))
                                     .child("Confirm"),
                             ),
-                    ),
-            )
+                    )
+            },
+        )
     }
 }

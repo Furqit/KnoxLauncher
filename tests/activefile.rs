@@ -91,10 +91,48 @@ fn replace_mods_with_empty_list_should_leave_empty_block() {
 }
 
 #[test]
+fn replace_mods_should_keep_inline_comments_and_dedupe_ids() {
+    let original = "VERSION = 1,\n\nmods\n{\n    mod = A, // keep\n    mod = B,\n    mod = A,\n}\n";
+
+    let list = parse(original).expect("list parses");
+    assert_eq!(list.mods, ["A", "B"]);
+
+    let written = replace_mods(original, &["B".to_owned(), "A".to_owned()]).expect("rewrite");
+    assert_eq!(written, "VERSION = 1,\n\nmods\n{\n    mod = B,\n    mod = A, // keep\n}\n");
+}
+
+#[test]
 fn replace_mods_should_match_snapshot() {
     let original = include_str!("fixtures/lists/unknown_blocks.txt");
     let written =
         replace_mods(original, &["NewMod".to_owned(), "Second".to_owned()]).expect("rewrite");
 
-    insta::assert_snapshot!(written);
+    assert_eq!(
+        written,
+        r#"VERSION = 1,
+
+// kept by hand
+custom
+{
+    setting = alpha,
+    other = Muldraugh, KY,
+}
+
+mods
+{
+    mod = NewMod,
+    mod = Second,
+    // hand note
+    tweak = value,
+}
+
+maps
+{
+    map = Muldraugh, KY,
+    map = West Point, KY,
+}
+
+footer = yes,
+"#
+    );
 }

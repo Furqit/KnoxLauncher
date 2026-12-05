@@ -37,7 +37,7 @@ impl KnoxApp {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.return_focus = window.focused(cx);
                                     this.profile_rename = None;
-                                    this.profile_copy = true;
+                                    this.profile_copy = false;
                                     this.profile_dialog = Some(String::new());
                                     this.profile_input = None;
                                     this.ensure_profile_input(window, cx);
@@ -214,6 +214,8 @@ impl KnoxApp {
                         el.child(
                             sans(div(), 10.)
                                 .id(("profile-activate".into(), id.clone()))
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(format!("Activate {}", profile.name))
                                 .interactive()
                                 .px_3()
                                 .py_1()
@@ -449,11 +451,13 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn profile_jars(&self, profile: &crate::profiles::ModProfile) -> usize {
-        profile
-            .mods
-            .iter()
-            .filter_map(|id| self.session.mods.iter().find(|item| &item.id == id))
-            .map(|item| item.jars.len())
-            .sum()
+        self.profile_jars.get(&profile.id).copied().unwrap_or_else(|| {
+            profile
+                .mods
+                .iter()
+                .filter_map(|id| self.session.mods.iter().find(|item| &item.id == id))
+                .map(|item| item.jars.len())
+                .sum()
+        })
     }
 }

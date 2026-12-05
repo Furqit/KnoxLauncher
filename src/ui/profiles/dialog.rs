@@ -1,7 +1,10 @@
 use super::super::*;
 
 impl KnoxApp {
-    pub(in crate::ui) fn render_profile_dialog(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(in crate::ui) fn render_profile_dialog(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let renaming = self.profile_rename.is_some();
         let title = if renaming { "Rename profile" } else { "New profile" };
         let primary = "Save profile";
@@ -12,6 +15,10 @@ impl KnoxApp {
             .map_or_else(|| "the current set".to_owned(), |profile| profile.name.clone());
         let copy = self.profile_copy;
 
+        let saved_path = crate::profiles::path().map_or_else(
+            || "the launcher config folder".to_owned(),
+            |path| path.display().to_string(),
+        );
         let input_state = self.profile_input.as_ref().expect("profile name input");
         let input = div()
             .id("profile-name")
@@ -76,50 +83,27 @@ impl KnoxApp {
                 .child(sans(div(), 12.).text_color(rgb(TEXT)).child("Profile name"))
                 .child(input)
                 .child(
-                    mono(div(), 10.)
-                        .text_color(rgb(MUTED))
-                        .child("Saved in ~/.config/knox-launcher/profiles.json"),
+                    mono(div(), 10.).text_color(rgb(MUTED)).child(format!("Saved in {saved_path}")),
                 ),
         );
         if !renaming {
             body = body.child(copy_row);
         }
 
-        div()
-            .id("profile-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.profile_dialog = None;
-                    this.profile_rename = None;
-                    this.profile_input = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("profile-dialog")
-                    .track_focus(self.dialog_focus.as_ref().expect("dialog focus"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(440.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
+        let focus = self.dialog_focus.clone().expect("dialog focus");
+        modal(
+            "profile",
+            440.,
+            None,
+            &focus,
+            cx.listener(|this, _, _, cx| {
+                this.profile_dialog = None;
+                this.profile_rename = None;
+                this.profile_input = None;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog
                     .child(
                         div()
                             .flex()
@@ -179,8 +163,9 @@ impl KnoxApp {
                                     .on_click(cx.listener(|this, _, _, cx| this.commit_profile(cx)))
                                     .child(primary),
                             ),
-                    ),
-            )
+                    )
+            },
+        )
     }
 
     pub(in crate::ui) fn ensure_profile_input(

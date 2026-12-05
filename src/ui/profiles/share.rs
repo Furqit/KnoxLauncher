@@ -86,12 +86,15 @@ impl KnoxApp {
         }
         let name = profile.name.clone();
         let mods = profile.mods.clone();
+        let workshop_ids = profile.workshop_ids.clone();
         match self.session.import_shared_profile(profile) {
-            Ok(()) => {
+            Ok(id) => {
                 self.profile_share = None;
                 self.profile_share_input = None;
-                let queued = self.queue_profile_downloads(&mods, cx);
-                if queued > 0 {
+                let queued = self.queue_profile_downloads(&mods, &workshop_ids, cx);
+                if let Err(error) = self.session.activate_profile(&id) {
+                    self.fail("Could not activate the imported profile", &error, cx);
+                } else if queued > 0 {
                     self.message(format!("Imported {name}; downloading {queued} mod(s)"), cx);
                 } else {
                     self.message(format!("Imported {name}"), cx);
@@ -106,15 +109,23 @@ impl KnoxApp {
         }
     }
 
-    fn queue_profile_downloads(&mut self, mods: &[String], cx: &mut Context<Self>) -> usize {
+    fn queue_profile_downloads(
+        &mut self,
+        mods: &[String],
+        workshop_ids: &[String],
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut candidates: Vec<String> = workshop_ids.to_vec();
+        candidates.extend(
+            mods.iter().filter(|id| id.bytes().all(|value| value.is_ascii_digit())).cloned(),
+        );
+        candidates.sort();
+        candidates.dedup();
         let mut queued = 0;
-        for id in mods {
-            if !id.bytes().all(|value| value.is_ascii_digit()) {
-                continue;
-            }
+        for id in candidates {
             let installed = self.session.mods.iter().any(|entry| {
-                entry.id == *id
-                    || entry.workshop_id.is_some_and(|workshop| workshop.to_string() == *id)
+                entry.id == id
+                    || entry.workshop_id.is_some_and(|workshop| workshop.to_string() == id)
             });
             if installed {
                 continue;
@@ -131,9 +142,12 @@ impl KnoxApp {
         cx.notify();
     }
 
-    pub(in crate::ui) fn render_profile_share(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(in crate::ui) fn render_profile_share(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let Some(share) = self.profile_share.as_ref() else {
-            return div().id("profile-share-empty");
+            return div().id("profile-share-empty").into_any_element();
         };
         let importing = share.mode == ProfileShareMode::Import;
         let title =
@@ -243,35 +257,14 @@ impl KnoxApp {
         }
 
         let focus = self.dialog_focus.clone().unwrap_or_else(|| cx.focus_handle());
-        div()
-            .id("profile-share-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close_profile_share(cx)),
-            )
-            .child(
-                div()
-                    .id("profile-share")
-                    .track_focus(&focus)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(620.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
+        modal(
+            "profile-share",
+            620.,
+            None,
+            &focus,
+            cx.listener(|this, _, _, cx| this.close_profile_share(cx)),
+            move |dialog| {
+                dialog
                     .child(
                         div()
                             .flex()
@@ -304,7 +297,8 @@ impl KnoxApp {
                             .child(sans(div(), 11.).text_color(rgb(MUTED)).child(hint)),
                     )
                     .child(div().p_6().child(body))
-                    .child(footer),
-            )
+                    .child(footer)
+            },
+        )
     }
 }
