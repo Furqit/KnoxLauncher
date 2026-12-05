@@ -21,6 +21,8 @@ rm -rf "$stage"
 mkdir -p "$stage"
 cp "$bin_dir/knox-launcher.exe" "$bin_dir/knox-steam.exe" "$stage/"
 cp "$root/LICENSE" "$stage/LICENSE"
+cp "$root/assets/fonts/OFL.txt" "$stage/OFL.txt"
+cp "$root/assets/fonts/APACHE-2.0.txt" "$stage/APACHE-2.0.txt"
 
 if [ -f "$root/assets/knox-launcher.ico" ]; then
     cp "$root/assets/knox-launcher.ico" "$stage/knox-launcher.ico"
@@ -86,6 +88,8 @@ Section "Install"
   File "knox-steam.exe"
   File "knox-launcher.ico"
   File "LICENSE"
+  File "OFL.txt"
+  File "APACHE-2.0.txt"
 ${runtime_files}
 
   WriteRegStr HKCU "Software\\KnoxLauncher" "InstallDir" "\$INSTDIR"
@@ -108,6 +112,8 @@ Section "Uninstall"
   Delete "\$INSTDIR\\knox-steam.exe"
   Delete "\$INSTDIR\\knox-launcher.ico"
   Delete "\$INSTDIR\\LICENSE"
+  Delete "\$INSTDIR\\OFL.txt"
+  Delete "\$INSTDIR\\APACHE-2.0.txt"
 ${runtime_deletes}
   Delete "\$INSTDIR\\Uninstall.exe"
   RMDir "\$INSTDIR"

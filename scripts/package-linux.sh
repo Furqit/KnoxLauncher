@@ -34,6 +34,7 @@ cp assets/knox-launcher.desktop "$pkgroot/usr/share/applications/knox-launcher.d
 cp assets/io.github.furqit.KnoxLauncher.metainfo.xml "$pkgroot/usr/share/metainfo/io.github.furqit.KnoxLauncher.metainfo.xml"
 cp LICENSE "$pkgroot/usr/share/doc/knox-launcher/copyright"
 cp LICENSE "$pkgroot/usr/share/licenses/knox-launcher/LICENSE"
+cp assets/fonts/OFL.txt assets/fonts/APACHE-2.0.txt "$pkgroot/usr/share/doc/knox-launcher/"
 
 mkdir -p "$work/deb/DEBIAN"
 cp -a "$pkgroot/usr" "$work/deb/"
@@ -95,6 +96,8 @@ cp -a %{stage}/. %{buildroot}/
 %{_datadir}/metainfo/io.github.furqit.KnoxLauncher.metainfo.xml
 %{_datadir}/licenses/knox-launcher/LICENSE
 %{_datadir}/doc/knox-launcher/copyright
+%{_datadir}/doc/knox-launcher/OFL.txt
+%{_datadir}/doc/knox-launcher/APACHE-2.0.txt
 EOF
 rpmbuild -bb --quiet \
     --define "_topdir $work/rpm" \

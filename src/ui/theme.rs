@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 pub(super) const PAGE: u32 = 0x090a0c;
 pub(super) const SIDEBAR: u32 = 0x0e1013;
@@ -70,6 +71,7 @@ impl Interactive for Stateful<Div> {
 
 pub fn init_kit(cx: &mut gpui_kit::App) {
     gpui_kit::init(cx);
+    load_fonts(cx);
     use gpui_kit::component::Theme;
     Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
@@ -101,6 +103,23 @@ pub fn init_kit(cx: &mut gpui_kit::App) {
         theme.font_family = "Commissioner".into();
         theme.mono_font_family = "Source Code Pro".into();
     });
+}
+
+fn load_fonts(cx: &gpui_kit::App) {
+    let fonts = [
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Commissioner-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Commissioner-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Commissioner-Bold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/AlbertSans-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/AlbertSans-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/AlbertSans-Bold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/SourceCodePro-Regular.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/SourceCodePro-Medium.otf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/MaterialSymbolsOutlined.ttf").as_slice()),
+    ];
+    if let Err(error) = cx.text_system().add_fonts(fonts.into()) {
+        eprintln!("cannot load embedded fonts: {error}");
+    }
 }
 
 pub(super) fn grid_columns(window: &Window) -> u16 {

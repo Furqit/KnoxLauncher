@@ -44,6 +44,8 @@ cp assets/knox-logo.svg "$work/knox-launcher.svg"
 cp assets/knox-launcher.desktop "$work/knox-launcher.desktop"
 cp assets/io.github.furqit.KnoxLauncher.metainfo.xml "$work/io.github.furqit.KnoxLauncher.metainfo.xml"
 cp LICENSE "$work/LICENSE"
+cp assets/fonts/OFL.txt "$work/OFL.txt"
+cp assets/fonts/APACHE-2.0.txt "$work/APACHE-2.0.txt"
 
 cat > "$work/PKGBUILD" <<EOF
 pkgname=knox-launcher
@@ -63,6 +65,8 @@ package() {
     install -Dm644 "\$startdir/io.github.furqit.KnoxLauncher.metainfo.xml" "\$pkgdir/usr/share/metainfo/io.github.furqit.KnoxLauncher.metainfo.xml"
     install -Dm644 "\$startdir/knox-launcher.svg" "\$pkgdir/usr/share/icons/hicolor/scalable/apps/knox-launcher.svg"
     install -Dm644 "\$startdir/LICENSE" "\$pkgdir/usr/share/licenses/knox-launcher/LICENSE"
+    install -Dm644 "\$startdir/OFL.txt" "\$pkgdir/usr/share/licenses/knox-launcher/OFL.txt"
+    install -Dm644 "\$startdir/APACHE-2.0.txt" "\$pkgdir/usr/share/licenses/knox-launcher/APACHE-2.0.txt"
 }
 EOF
 
