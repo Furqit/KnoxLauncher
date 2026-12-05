@@ -78,6 +78,21 @@ fn detect_should_find_workshop_loaders_in_stable_order() {
 }
 
 #[test]
+fn detect_should_find_a_versioned_manual_avrix_jar() {
+    let game = Game::new();
+    let jar = game.install.game_dir.join("Avrix-Loader-2.6.1.jar");
+    write_jar(&jar, "2.6.1");
+
+    let detected = loaders::detect(&game.install);
+
+    assert_eq!(detected.len(), 1);
+    assert_eq!(detected[0].kind, LoaderKind::Avrix);
+    assert_eq!(detected[0].version, "2.6.1");
+    assert_eq!(detected[0].path, jar);
+    assert_eq!(detected[0].source, DetectSource::Local);
+}
+
+#[test]
 fn detect_should_report_unknown_version_for_a_jar_without_a_manifest() {
     let game = Game::new();
     let item = game.workshop_item("buddy");

@@ -144,6 +144,18 @@ fn list_field(fields: &HashMap<String, String>, key: &str) -> Vec<String> {
     })
 }
 
+fn jar_plugins(fields: &HashMap<String, String>) -> Vec<String> {
+    fields.get("jarplugins").map_or_else(Vec::new, |value| {
+        value
+            .split([',', ';'])
+            .map(str::trim)
+            .map(|entry| entry.trim_start_matches('\\').trim())
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
 fn plain_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut depth = 0usize;
@@ -166,9 +178,13 @@ fn collect_jars(
     root: &Path,
     version_dir: Option<&Path>,
     javajarfile: Option<&str>,
+    plugins: &[String],
 ) -> Vec<PathBuf> {
     let mut jars = Vec::new();
     if let Some(path) = javajarfile.filter(|path| !path.is_empty()) {
+        jars.push(root.join(path));
+    }
+    for path in plugins {
         jars.push(root.join(path));
     }
     let common = root.join("common");
@@ -207,19 +223,21 @@ fn detect_loader(
     version_dir: Option<&Path>,
     fields: &HashMap<String, String>,
     jars: &[PathBuf],
+    plugins: &[String],
 ) -> LoaderKind {
     if root.join("leaf.mod.json").is_file()
         || version_dir.is_some_and(|dir| dir.join("leaf.mod.json").is_file())
     {
         return LoaderKind::Leaf;
     }
-    if list_field(fields, "require")
-        .iter()
-        .any(|id| id.trim_start_matches('\\').eq_ignore_ascii_case("ZombieBuddy"))
-    {
+    let requires = list_field(fields, "require");
+    if requires.iter().any(|id| id.trim_start_matches('\\').eq_ignore_ascii_case("ZombieBuddy")) {
         return LoaderKind::ZombieBuddy;
     }
-    if jars.iter().any(|jar| jar_has_metadata(jar)) {
+    if requires.iter().any(|id| id.trim_start_matches('\\').eq_ignore_ascii_case("Avrix"))
+        || !plugins.is_empty()
+        || jars.iter().any(|jar| jar_has_metadata(jar))
+    {
         return LoaderKind::Avrix;
     }
     LoaderKind::Vanilla
@@ -241,9 +259,14 @@ fn load_mod(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
         fields.extend(parse_info(&text));
     }
     let id = optional_field(&fields, "id")?;
-    let jars =
-        collect_jars(root, version_dir.as_deref(), fields.get("javajarfile").map(String::as_str));
-    let loader = detect_loader(root, version_dir.as_deref(), &fields, &jars);
+    let plugins = jar_plugins(&fields);
+    let jars = collect_jars(
+        root,
+        version_dir.as_deref(),
+        fields.get("javajarfile").map(String::as_str),
+        &plugins,
+    );
+    let loader = detect_loader(root, version_dir.as_deref(), &fields, &jars, &plugins);
 
     Some(InstalledMod {
         id,

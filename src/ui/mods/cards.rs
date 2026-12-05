@@ -10,6 +10,7 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = item.id.clone();
+        let selected = self.mod_selected.contains(&item.id);
         let detail_id = id.clone();
         let menu_id = id.clone();
         let toggle_id = id.clone();
@@ -88,6 +89,21 @@ impl KnoxApp {
                     ),
             );
         }
+        if selected {
+            cover = cover.child(
+                div()
+                    .absolute()
+                    .bottom_2()
+                    .left_2()
+                    .size(px(22.))
+                    .rounded_full()
+                    .bg(rgb(BLUE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(div(), 14.).text_color(rgb(INK)).child("check")),
+            );
+        }
 
         div()
             .id(("mod-card".into(), id.clone()))
@@ -96,10 +112,14 @@ impl KnoxApp {
                 move || key
             })
             .role(gpui_kit::Role::Button)
-            .aria_label("Open mod details")
+            .aria_label(if selected { "Selected mod" } else { "Open mod details" })
             .interactive()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_mod_detail(detail_id.clone(), cx);
+            .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                if event.modifiers().shift || !this.mod_selected.is_empty() {
+                    this.toggle_mod_selected(&detail_id, cx);
+                } else {
+                    this.open_mod_detail(detail_id.clone(), cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -118,9 +138,9 @@ impl KnoxApp {
             .flex_col()
             .justify_between()
             .rounded(px(8.))
-            .bg(rgb(CARD))
+            .bg(rgb(if selected { CARD_2 } else { CARD }))
             .border_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(if selected { BLUE } else { RULE }))
             .hover(|el| el.border_color(rgb(BLUE)))
             .child(
                 div().flex().flex_col().child(cover).child(

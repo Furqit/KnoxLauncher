@@ -25,16 +25,41 @@ fn steamapps_ancestor(game_dir: &Path) -> Option<PathBuf> {
     crate::install::steamapps_root(game_dir)
 }
 
+fn loader_jar(dir: &Path, kind: LoaderKind) -> Option<PathBuf> {
+    match kind {
+        LoaderKind::ZombieBuddy => {
+            let path = dir.join("ZombieBuddy.jar");
+            path.is_file().then_some(path)
+        }
+        LoaderKind::Avrix => {
+            let mut jars: Vec<PathBuf> = std::fs::read_dir(dir)
+                .ok()?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension() == Some(OsStr::new("jar"))
+                        && path
+                            .file_name()
+                            .and_then(OsStr::to_str)
+                            .is_some_and(|name| name.starts_with("Avrix-Loader"))
+                })
+                .collect();
+            jars.sort();
+            jars.into_iter().next()
+        }
+        LoaderKind::Vanilla | LoaderKind::Leaf => None,
+    }
+}
+
 fn workshop_jar(item: &Path, kind: LoaderKind) -> Option<PathBuf> {
-    let (folder, name) = match kind {
-        LoaderKind::ZombieBuddy => ("ZombieBuddy", "ZombieBuddy.jar"),
-        LoaderKind::Avrix => ("Avrix", "Avrix-Loader.jar"),
+    let folder = match kind {
+        LoaderKind::ZombieBuddy => "ZombieBuddy",
+        LoaderKind::Avrix => "Avrix",
         LoaderKind::Vanilla | LoaderKind::Leaf => return None,
     };
     ["mods", "Contents/mods"]
         .iter()
-        .map(|prefix| item.join(prefix).join(folder).join("libs").join(name))
-        .find(|path| path.is_file())
+        .find_map(|prefix| loader_jar(&item.join(prefix).join(folder).join("libs"), kind))
 }
 
 fn manifest_version(bytes: &[u8]) -> Option<String> {
@@ -160,21 +185,19 @@ fn detect_local(install: &Install) -> Vec<DetectedLoader> {
     let mut found: Vec<DetectedLoader> = Vec::new();
     for base in [Some(install.game_dir.as_path()), install.game_dir.parent()].into_iter().flatten()
     {
-        for (kind, name) in
-            [(LoaderKind::ZombieBuddy, "ZombieBuddy.jar"), (LoaderKind::Avrix, "Avrix-Loader.jar")]
-        {
+        for kind in [LoaderKind::ZombieBuddy, LoaderKind::Avrix] {
             if found.iter().any(|entry| entry.kind == kind) {
                 continue;
             }
-            let path = base.join(name);
-            if path.is_file() {
-                found.push(DetectedLoader {
-                    kind,
-                    version: jar_version(&path),
-                    path,
-                    source: DetectSource::Local,
-                });
-            }
+            let Some(path) = loader_jar(base, kind) else {
+                continue;
+            };
+            found.push(DetectedLoader {
+                kind,
+                version: jar_version(&path),
+                path,
+                source: DetectSource::Local,
+            });
         }
     }
     found

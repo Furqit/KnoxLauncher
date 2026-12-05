@@ -131,6 +131,22 @@ fn discover_should_detect_avrix_from_jar_metadata() {
 }
 
 #[test]
+fn discover_should_detect_avrix_from_jar_plugins() {
+    let temp = TempDir::new().expect("tempdir");
+    let install = install(temp.path(), false);
+    let dir =
+        local_mod(&install.cache_dir, "Plugin", "id=PluginMod\njarPlugins=plugins/plugin.jar\n");
+    let jar = dir.join("plugins/plugin.jar");
+    write_jar(&jar, &["com/example/Plugin.class"]);
+
+    let mods = discover(&install);
+
+    assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0].loader, knox_launcher::model::LoaderKind::Avrix);
+    assert_eq!(mods[0].jars, [jar]);
+}
+
+#[test]
 fn discover_should_detect_leaf_from_leaf_mod_json() {
     let temp = TempDir::new().expect("tempdir");
     let install = install(temp.path(), false);
