@@ -38,6 +38,8 @@ impl KnoxApp {
             source: ModSource::All,
             mod_type: ModType::Any,
             mod_row_menu: None,
+            mod_selected: std::collections::HashSet::new(),
+            mod_visible: Vec::new(),
             mod_sort: ModSort::LoadOrder,
             detail: None,
             detail_disk: None,
@@ -86,13 +88,14 @@ impl KnoxApp {
             browse_updates: std::collections::HashSet::new(),
             browse_input: None,
             browse_sub: None,
-            browse_sort: workshop::Sort::Trending,
-            browse_items: workshop::load_browse_cache().map_or_else(Vec::new, |cache| cache.items),
+            browse_sort: workshop::Sort::Popular,
+            browse_items: Vec::new(),
             browse_total: 0,
             browse_page: 1,
             browse_category: None,
             browse_build: None,
             browse_sort_open: false,
+            browse_prefetching: false,
             browse_filters_open: false,
             browse_days: None,
             browse_bytecode: None,
@@ -204,11 +207,19 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        if screen != Screen::Mods && !self.mod_selected.is_empty() {
+            self.clear_mod_selection(cx);
+        }
         if screen == Screen::Settings {
             self.refresh_session_caches();
         } else if screen == Screen::Mods {
             self.refresh_mod_caches();
             self.refresh_browse_caches();
+        } else if screen == Screen::Browse {
+            self.refresh_browse_caches();
+            if self.browse_items.is_empty() && !self.browse_loading {
+                self.fetch_browse(cx);
+            }
         }
         self.screen = screen;
         if screen == Screen::Config {

@@ -7,27 +7,34 @@ impl KnoxApp {
         if items.is_empty() {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            for chunk in items.chunks(8) {
-                let chunk: Vec<workshop::WorkshopItem> = chunk.to_vec();
-                let work = chunk.clone();
+        let mut ready: Vec<String> = Vec::new();
+        let mut pending = Vec::new();
+        for item in items {
+            if workshop::thumbnail_ready(&item.id) {
+                ready.push(item.id.clone());
+            } else {
+                pending.push(item);
+            }
+        }
+        self.browse_previews.extend(ready);
+        for item in pending {
+            let id = item.id.clone();
+            cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .spawn(async move { workshop::download_previews(&work) })
+                    .spawn(async move { workshop::download_preview(&item) })
                     .await;
+                if !workshop::thumbnail_ready(&id) {
+                    return;
+                }
                 let _ = this.update(cx, |this, cx| {
-                    for item in &chunk {
-                        if let Some(path) = workshop::preview_path(&item.id)
-                            && workshop::preview_ready(&path)
-                        {
-                            this.browse_previews.insert(item.id.clone());
-                        }
-                    }
-                    this.grid_generation += 1;
+                    this.browse_previews.insert(id);
                     cx.notify();
                 });
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
+        cx.background_executor().spawn(async { workshop::prune_image_cache() }).detach();
+        cx.notify();
     }
 
     pub(in crate::ui) fn open_workshop_item(&mut self, id: String, cx: &mut Context<Self>) {
@@ -46,12 +53,8 @@ impl KnoxApp {
                 .as_ref()
                 .map(|item| crate::ui::workshop_body::image_urls(&item.description))
                 .unwrap_or_default();
-            if !images.is_empty() {
-                let urls = images.clone();
-                cx.background_executor()
-                    .spawn(async move { workshop::download_description_images(&urls) })
-                    .await;
-            }
+            let fresh_for_update = fresh.clone();
+            let images_for_update = images.clone();
             let _ = this.update(cx, |this, cx| {
                 if this.browse_generation != generation
                     || this.browse_open.as_deref() != Some(id.as_str())
@@ -61,11 +64,37 @@ impl KnoxApp {
                     }
                     return;
                 }
-                if let Some(fresh) = fresh
+                if let Some(mut fresh) = fresh_for_update
                     && let Some(existing) =
                         this.browse_items.iter_mut().find(|item| item.id == fresh.id)
                 {
+                    if fresh.creator_name.is_none() {
+                        fresh.creator_name = existing.creator_name.clone();
+                    }
                     *existing = fresh;
+                }
+                for url in &images_for_update {
+                    if let Some(path) = workshop::description_image_path(url)
+                        && workshop::preview_ready(&path)
+                    {
+                        this.browse_images.insert(url.clone(), path);
+                    }
+                }
+                this.browse_detail_loading = None;
+                cx.notify();
+            });
+            if images.is_empty() {
+                return;
+            }
+            let urls = images.clone();
+            cx.background_executor()
+                .spawn(async move { workshop::download_description_images(&urls) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.browse_generation != generation
+                    || this.browse_open.as_deref() != Some(id.as_str())
+                {
+                    return;
                 }
                 for url in &images {
                     if let Some(path) = workshop::description_image_path(url)
@@ -74,7 +103,6 @@ impl KnoxApp {
                         this.browse_images.insert(url.clone(), path);
                     }
                 }
-                this.browse_detail_loading = None;
                 cx.notify();
             });
         })
@@ -92,9 +120,7 @@ impl KnoxApp {
         }
         let times = workshop::installed_times();
         for item in &self.browse_items {
-            if let Some(path) = workshop::preview_path(&item.id)
-                && workshop::preview_ready(&path)
-            {
+            if workshop::thumbnail_ready(&item.id) {
                 self.browse_previews.insert(item.id.clone());
             }
             let installed = self.browse_installed.contains(&item.id);
@@ -188,6 +214,21 @@ impl KnoxApp {
         .detach();
     }
 
+    fn browse_tags(&self) -> Vec<String> {
+        let mut tags = Vec::new();
+        if self.browse_categories.len() == 1 {
+            tags.push(self.browse_categories[0].to_owned());
+        } else if self.browse_categories.is_empty()
+            && let Some(category) = self.browse_category
+        {
+            tags.push(category.to_owned());
+        }
+        if let Some(build) = self.browse_build {
+            tags.push(build.to_owned());
+        }
+        tags
+    }
+
     pub(in crate::ui) fn fetch_browse(&mut self, cx: &mut Context<Self>) {
         self.browse_last_fetched = self.browse_query.clone();
         self.browse_generation = self.browse_generation.wrapping_add(1);
@@ -214,7 +255,6 @@ impl KnoxApp {
                             this.grid_generation += 1;
                             this.load_previews(cx);
                             this.start_creator_lookup(cx);
-                            this.message(format!("Loaded {count} Workshop item(s)"), cx);
                         }
                         Ok(_) => this.message("That Workshop item was not found", cx),
                         Err(error) => this.fail("Could not fetch the Workshop item", &error, cx),
@@ -229,23 +269,25 @@ impl KnoxApp {
         let query = self.browse_query.clone();
         let sort = self.browse_sort;
         let page = self.browse_page;
-        let mut tags: Vec<String> = Vec::new();
-        if self.browse_categories.len() == 1 {
-            tags.push(self.browse_categories[0].to_owned());
-        } else if self.browse_categories.is_empty()
-            && let Some(category) = self.browse_category
-        {
-            tags.push(category.to_owned());
-        }
-        if let Some(build) = self.browse_build {
-            tags.push(build.to_owned());
-        }
+        let tags = self.browse_tags();
         let days = self.browse_days;
         let key = format!("{query}|{sort:?}|{tags:?}|{days:?}");
         if self.browse_stream_key != key {
             self.browse_stream.clear();
             self.browse_stream_page = 1;
             self.browse_stream_key = key.clone();
+        }
+        let start = usize::try_from(page).unwrap_or(1).saturating_sub(1) * BROWSE_PAGE;
+        if start + BROWSE_PAGE <= self.browse_stream.len() {
+            self.browse_items = self.browse_stream[start..start + BROWSE_PAGE].to_vec();
+            self.browse_loading = false;
+            self.refresh_browse_caches();
+            self.grid_generation += 1;
+            self.load_previews(cx);
+            self.start_creator_lookup(cx);
+            self.prefetch_browse(cx);
+            cx.notify();
+            return;
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -263,6 +305,7 @@ impl KnoxApp {
             self.browse_loading = false;
             self.refresh_browse_caches();
             self.grid_generation += 1;
+            self.prefetch_browse(cx);
             cx.notify();
             return;
         }
@@ -270,7 +313,6 @@ impl KnoxApp {
         let stream = self.browse_stream.clone();
         let stream_page = self.browse_stream_page;
         let total_hint = self.browse_total;
-        let start = usize::try_from(page).unwrap_or(1).saturating_sub(1) * BROWSE_PAGE;
         self.browse_loading = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -319,7 +361,6 @@ impl KnoxApp {
                 this.browse_loading = false;
                 match job {
                     Ok((items, stream, next, total)) => {
-                        let count = items.len();
                         this.browse_items = items;
                         this.browse_stream = stream;
                         this.browse_stream_page = next;
@@ -342,14 +383,66 @@ impl KnoxApp {
                         }
                         this.load_previews(cx);
                         this.start_creator_lookup(cx);
-                        if count == 0 {
-                            this.message("No Workshop results", cx);
-                        } else {
-                            this.message(format!("{count} of {total} results"), cx);
-                        }
+                        this.prefetch_browse(cx);
                     }
                     Err(error) => this.fail("Workshop search failed", &error, cx),
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn prefetch_browse(&mut self, cx: &mut Context<Self>) {
+        if self.browse_prefetching || self.browse_loading {
+            return;
+        }
+        if false && std::env::var_os("KNOX_NO_DIALOGS").is_some() {
+            return;
+        }
+        let query = self.browse_query.clone();
+        let sort = self.browse_sort;
+        let tags = self.browse_tags();
+        let days = self.browse_days;
+        let key = format!("{query}|{sort:?}|{tags:?}|{days:?}");
+        if self.browse_stream_key != key {
+            return;
+        }
+        let next = self.browse_stream_page.max(1);
+        if self.browse_total > 0
+            && u64::from(next.saturating_sub(1)) * BROWSE_PAGE as u64 >= self.browse_total
+        {
+            return;
+        }
+        let generation = self.browse_generation;
+        self.browse_prefetching = true;
+        cx.spawn(async move |this, cx| {
+            let job = cx
+                .background_executor()
+                .spawn(async move {
+                    let refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+                    let mut page = next;
+                    let mut items = Vec::new();
+                    for _ in 0..2 {
+                        match workshop::browse(&query, sort, page, &refs, days) {
+                            Ok((found, _)) if !found.is_empty() => {
+                                items.extend(found);
+                                page += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    (page, items)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.browse_prefetching = false;
+                if this.browse_generation != generation || this.browse_stream_key != key {
+                    return;
+                }
+                let (next_page, items) = job;
+                this.browse_stream.extend(items);
+                this.browse_stream_page = next_page;
                 cx.notify();
             });
         })

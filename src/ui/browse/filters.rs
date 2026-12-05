@@ -354,7 +354,11 @@ impl KnoxApp {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key = format!("page:{label}");
+        let key = if id.ends_with("-top") {
+            format!("page:{id}:{label}")
+        } else {
+            format!("page:{label}")
+        };
         div()
             .id((id.into(), label))
             .tag(move || key)

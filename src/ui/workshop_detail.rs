@@ -8,6 +8,8 @@ impl KnoxApp {
     ) -> Stateful<Div> {
         let installed = self.browse_installed.contains(&item.id);
         let has_update = installed && self.browse_updates.contains(&item.id);
+        let display_title = workshop::display_title(item);
+        let display_creator = workshop::display_creator(item);
         let loader = self
             .session
             .mods
@@ -17,7 +19,7 @@ impl KnoxApp {
         let steam = workshop::steam_url(&item.id);
         let page = workshop::page_url(&item.id);
         let preview = if self.browse_previews.contains(&item.id) {
-            workshop::preview_path(&item.id)
+            workshop::display_thumbnail(&item.id)
         } else {
             None
         };
@@ -93,7 +95,7 @@ impl KnoxApp {
 
         let mut info = div().flex().flex_col().gap_1();
         for (label, value) in [
-            ("Creator", item.creator_name.as_deref().unwrap_or(&item.creator).to_owned()),
+            ("Creator", display_creator.clone()),
             ("Updated", updated),
             ("Build", if build.is_empty() { "Any".to_owned() } else { build }),
             ("Size", size_text(item.file_size)),
@@ -143,7 +145,7 @@ impl KnoxApp {
                 sans(div().line_clamp(3), 20.)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT))
-                    .child(item.title.clone()),
+                    .child(display_title.clone()),
             )
             .child(tags)
             .child(info)
@@ -337,7 +339,7 @@ impl KnoxApp {
                             )
                             .when(!installed, |el| {
                                 let install_id = item.id.clone();
-                                let install_title = item.title.clone();
+                                let install_title = display_title.clone();
                                 el.child(
                                     sans(div(), 11.)
                                         .id("workshop-install")
@@ -365,7 +367,7 @@ impl KnoxApp {
                             })
                             .when(has_update, |el| {
                                 let update_id = item.id.clone();
-                                let update_title = item.title.clone();
+                                let update_title = display_title.clone();
                                 el.child(
                                     sans(div(), 11.)
                                         .id("workshop-update")
@@ -389,7 +391,7 @@ impl KnoxApp {
                             })
                             .when(installed, |el| {
                                 let remove_id = item.id.clone();
-                                let remove_title = item.title.clone();
+                                let remove_title = display_title.clone();
                                 el.child(
                                     sans(div(), 11.)
                                         .id("workshop-uninstall")

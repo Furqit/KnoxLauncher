@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::{FontStyle, HighlightStyle, Hsla, StrikethroughStyle, StyledText, UnderlineStyle};
+use gpui_kit::{
+    FontStyle, HighlightStyle, Hsla, InteractiveText, StrikethroughStyle, StyledText,
+    UnderlineStyle,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct InlineStyle {
@@ -14,6 +17,7 @@ struct InlineStyle {
 struct Rich {
     text: String,
     marks: Vec<(usize, usize, InlineStyle)>,
+    links: Vec<(usize, usize, String)>,
 }
 
 impl Rich {
@@ -67,6 +71,8 @@ struct Parser {
     underline: u32,
     strike: u32,
     link: u32,
+    link_start: Option<usize>,
+    link_url: Option<String>,
     pending_newlines: u32,
 }
 
@@ -88,6 +94,8 @@ impl Parser {
             underline: 0,
             strike: 0,
             link: 0,
+            link_start: None,
+            link_url: None,
             pending_newlines: 0,
         }
     }
@@ -188,6 +196,29 @@ impl Parser {
         }
     }
 
+    fn begin_link(&mut self, inner: &str) {
+        let explicit = inner
+            .split_once('=')
+            .map(|(_, value)| value.trim().trim_matches('"').trim_matches('\''))
+            .filter(|url| web_url(url));
+        self.link_start = Some(self.target().text.len());
+        self.link_url = explicit.map(str::to_owned);
+        self.link += 1;
+    }
+
+    fn end_link(&mut self) {
+        self.link = self.link.saturating_sub(1);
+        let Some(start) = self.link_start.take() else {
+            return;
+        };
+        let end = self.target().text.len();
+        let text = self.target().text.get(start..end).unwrap_or_default().trim().to_owned();
+        let url = self.link_url.take().or_else(|| web_url(&text).then_some(text));
+        if let Some(url) = url {
+            self.target().links.push((start, end, url));
+        }
+    }
+
     fn tag(&mut self, inner: &str) {
         let lower = inner.trim().to_ascii_lowercase();
         let name = lower.split('=').next().unwrap_or("").trim();
@@ -236,8 +267,8 @@ impl Parser {
             (false, "u") => self.underline += 1,
             (true, "s" | "strike") => self.strike = self.strike.saturating_sub(1),
             (false, "s" | "strike") => self.strike += 1,
-            (true, "url") => self.link = self.link.saturating_sub(1),
-            (false, "url") => self.link += 1,
+            (true, "url") => self.end_link(),
+            (false, "url") => self.begin_link(inner),
             (false, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
                 self.flush();
                 self.heading = key[1..].parse::<u8>().ok();
@@ -292,6 +323,11 @@ impl Parser {
         }
         self.blocks
     }
+}
+
+fn web_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 fn decode_entities(text: &str) -> std::borrow::Cow<'_, str> {
@@ -434,24 +470,39 @@ fn highlights(rich: &Rich) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
         .collect()
 }
 
-fn rich_text(rich: &Rich) -> StyledText {
-    StyledText::new(rich.text.clone()).with_highlights(highlights(rich))
+fn rich_text(rich: &Rich, id: usize) -> gpui_kit::AnyElement {
+    let text = StyledText::new(rich.text.clone()).with_highlights(highlights(rich));
+    if rich.links.is_empty() {
+        return text.into_any_element();
+    }
+    let ranges: Vec<std::ops::Range<usize>> =
+        rich.links.iter().map(|(start, end, _)| *start..*end).collect();
+    let urls: Vec<String> = rich.links.iter().map(|(_, _, url)| url.clone()).collect();
+    InteractiveText::new(("workshop-link", id), text)
+        .on_click(ranges, move |index, _, _| {
+            if let Some(url) = urls.get(index) {
+                open_link(url);
+            }
+        })
+        .into_any_element()
 }
 
-fn paragraph(rich: &Rich, quote: bool) -> Div {
+fn paragraph(rich: &Rich, quote: bool, id: usize) -> Div {
     let mut el = sans(div(), 13.)
         .line_height(px(20.))
         .text_color(rgb(if quote { TEXT } else { MUTED }))
-        .child(rich_text(rich));
+        .child(rich_text(rich, id));
     if quote {
         el = el.border_l_2().border_color(rgb(ACCENT)).pl_3();
     }
     el
 }
 
-fn list(ordered: bool, items: &[Rich]) -> Div {
+fn list(ordered: bool, items: &[Rich], ids: &mut usize) -> Div {
     let mut rows = div().flex().flex_col().gap_2();
     for (index, item) in items.iter().enumerate() {
+        let id = *ids;
+        *ids += 1;
         let marker = if ordered { format!("{}.", index + 1) } else { "\u{2022}".to_owned() };
         rows = rows.child(
             div()
@@ -471,14 +522,18 @@ fn list(ordered: bool, items: &[Rich]) -> Div {
                         .min_w_0()
                         .line_height(px(20.))
                         .text_color(rgb(MUTED))
-                        .child(rich_text(item)),
+                        .child(rich_text(item, id)),
                 ),
         );
     }
     rows
 }
 
-fn render_block(block: Block, images: &std::collections::HashMap<String, PathBuf>) -> Div {
+fn render_block(
+    block: Block,
+    images: &std::collections::HashMap<String, PathBuf>,
+    ids: &mut usize,
+) -> Div {
     match block {
         Block::Heading(level, rich) => {
             let size = match level {
@@ -488,18 +543,24 @@ fn render_block(block: Block, images: &std::collections::HashMap<String, PathBuf
                 _ => 13.,
             };
             let weight = if level <= 2 { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
+            let id = *ids;
+            *ids += 1;
             let mut el = sans(div(), size)
                 .font_weight(weight)
                 .line_height(px(size + 6.))
                 .text_color(rgb(TEXT))
-                .child(rich_text(&rich));
+                .child(rich_text(&rich, id));
             if level == 1 {
                 el = el.mt_1();
             }
             el
         }
-        Block::Paragraph { rich, quote } => paragraph(&rich, quote),
-        Block::List { ordered, items } => list(ordered, &items),
+        Block::Paragraph { rich, quote } => {
+            let id = *ids;
+            *ids += 1;
+            paragraph(&rich, quote, id)
+        }
+        Block::List { ordered, items } => list(ordered, &items, ids),
         Block::Code(text) => mono(div(), 12.)
             .w_full()
             .rounded(px(6.))
@@ -545,8 +606,9 @@ pub(crate) fn image_urls(description: &str) -> Vec<String> {
 
 pub(super) fn view(description: &str, images: &std::collections::HashMap<String, PathBuf>) -> Div {
     let mut body = div().flex().flex_col().gap_3().w_full().min_w_0();
+    let mut ids = 0usize;
     for block in parse(description) {
-        body = body.child(render_block(block, images));
+        body = body.child(render_block(block, images, &mut ids));
     }
     body
 }

@@ -24,6 +24,9 @@ impl KnoxApp {
             + usize::from(self.browse_hide_installed);
         let total_pages =
             if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
+        let can_next = (total_pages > 0 && u64::from(self.browse_page) < total_pages)
+            || (total_pages == 0 && self.browse_items.len() == BROWSE_PAGE);
+        let paging = self.browse_total > 0 || self.browse_page > 1 || !self.browse_items.is_empty();
         let page_text = if total_pages > 0 {
             format!("Page {} of {}", self.browse_page, total_pages)
         } else {
@@ -34,25 +37,23 @@ impl KnoxApp {
             .items_center()
             .gap_2()
             .child(field)
-            .when(self.browse_query.trim().is_empty(), |el| {
-                el.child(sort_button(
-                    "browse-sort",
-                    "browse-control:browse-sort:sort",
-                    BROWSE_SORTS
-                        .iter()
-                        .find(|(sort, _)| *sort == self.browse_sort)
-                        .map_or("Trending", |(_, label)| *label),
-                    self.browse_sort_open,
-                    cx.listener(|this, _, _, cx| {
-                        if !this.menu_toggle_allowed() {
-                            return;
-                        }
-                        this.browse_sort_open = !this.browse_sort_open;
-                        this.browse_filters_open = false;
-                        cx.notify();
-                    }),
-                ))
-            })
+            .child(sort_button(
+                "browse-sort",
+                "browse-control:browse-sort:sort",
+                BROWSE_SORTS
+                    .iter()
+                    .find(|(sort, _)| *sort == self.browse_sort)
+                    .map_or("Top rated", |(_, label)| *label),
+                self.browse_sort_open,
+                cx.listener(|this, _, _, cx| {
+                    if !this.menu_toggle_allowed() {
+                        return;
+                    }
+                    this.browse_sort_open = !this.browse_sort_open;
+                    this.browse_filters_open = false;
+                    cx.notify();
+                }),
+            ))
             .child(self.filters_button(
                 "browse-filters-toggle",
                 self.browse_filters_open,
@@ -97,36 +98,8 @@ impl KnoxApp {
                     .child(sans(div(), 12.).text_color(rgb(TEXT)).child(busy.clone())),
             );
         } else if self.browse_loading {
-            page = page.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .rounded_sm()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
-                    .child(
-                        div().size(px(6.)).rounded_full().bg(rgb(BLUE)).with_animation(
-                            "loading-pulse",
-                            Animation::new(Duration::from_millis(900))
-                                .repeat_synced()
-                                .with_easing(pulsating_between(0.3, 1.0)),
-                            |el, delta| el.opacity(delta),
-                        ),
-                    )
-                    .child(
-                        sans(div(), 12.)
-                            .text_color(rgb(MUTED))
-                            .child("Fetching Workshop results and resolving creator profiles..."),
-                    ),
-            );
-            if self.browse_items.is_empty() {
-                page = page.child(Self::browse_skeleton(window));
-                return page;
-            }
+            page = page.child(Self::browse_skeleton(window));
+            return page;
         }
 
         page = page.child(
@@ -139,14 +112,33 @@ impl KnoxApp {
                     BROWSE_SORTS
                         .iter()
                         .find(|(sort, _)| *sort == self.browse_sort)
-                        .map_or("Trending", |(_, label)| *label),
+                        .map_or("Top rated", |(_, label)| *label),
                     if self.browse_total > 0 {
                         self.browse_total.to_string()
                     } else {
                         self.browse_items.len().to_string()
                     }
                 )))
-                .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text.clone())),
+                .child(if paging {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(self.page_button(
+                            "Previous",
+                            "browse-prev-top",
+                            self.browse_page > 1,
+                            cx,
+                        ))
+                        .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text.clone()))
+                        .child(self.page_button("Next", "browse-next-top", can_next, cx))
+                        .into_any_element()
+                } else {
+                    sans(div(), 11.)
+                        .text_color(rgb(MUTED))
+                        .child(page_text.clone())
+                        .into_any_element()
+                }),
         );
 
         let items: Vec<&workshop::WorkshopItem> =
@@ -202,11 +194,13 @@ impl KnoxApp {
                     .map(|download| percent(download.done, download.total));
                 let id = item.id.clone();
                 let preview = if self.browse_previews.contains(&item.id) {
-                    workshop::preview_path(&item.id)
+                    workshop::display_thumbnail(&item.id)
                 } else {
                     None
                 };
-                let mut cover = card_cover(preview, &item.title, 34., 0x78162488);
+                let display_title = workshop::display_title(item);
+                let display_creator = workshop::display_creator(item);
+                let mut cover = card_cover(preview, &display_title, 34., 0x78162488);
                 let queued = self.download_queue.iter().any(|(queued, _)| queued == &item.id);
                 let status = if let Some(pct) = downloading {
                     Some((format!("Downloading {pct:.0}%"), 0x420e16, 0xffdada))
@@ -251,9 +245,9 @@ impl KnoxApp {
                 }
 
                 let install_id = item.id.clone();
-                let install_title = item.title.clone();
+                let install_title = display_title.clone();
                 let remove_id = item.id.clone();
-                let remove_title = item.title.clone();
+                let remove_title = display_title.clone();
                 let downloading_id = item.id.clone();
                 grid = grid.child(
                     div()
@@ -263,7 +257,7 @@ impl KnoxApp {
                             move || key
                         })
                         .role(gpui_kit::Role::Button)
-                        .aria_label(item.title.clone())
+                        .aria_label(display_title.clone())
                         .interactive()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_workshop_item(id.clone(), cx);
@@ -289,14 +283,13 @@ impl KnoxApp {
                                     sans(div().line_clamp(2), 14.)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(TEXT))
-                                        .child(one_line(&item.title)),
+                                        .child(one_line(&display_title)),
                                 )
-                                .child(sans(div().truncate(), 10.).text_color(rgb(MUTED)).child(
-                                    format!(
-                                        "by {}",
-                                        item.creator_name.as_deref().unwrap_or("Unknown creator")
-                                    ),
-                                )),
+                                .child(
+                                    sans(div().truncate(), 10.)
+                                        .text_color(rgb(MUTED))
+                                        .child(format!("by {display_creator}")),
+                                ),
                         )
                         .child(
                             div()
@@ -408,7 +401,7 @@ impl KnoxApp {
                 grid,
             ));
         }
-        if self.browse_total > 0 || self.browse_page > 1 || !self.browse_items.is_empty() {
+        if paging {
             page = page.child(
                 div()
                     .flex()
@@ -416,13 +409,7 @@ impl KnoxApp {
                     .gap_3()
                     .child(self.page_button("Previous", "browse-prev", self.browse_page > 1, cx))
                     .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text.clone()))
-                    .child(self.page_button(
-                        "Next",
-                        "browse-next",
-                        (total_pages > 0 && u64::from(self.browse_page) < total_pages)
-                            || (total_pages == 0 && self.browse_items.len() == BROWSE_PAGE),
-                        cx,
-                    )),
+                    .child(self.page_button("Next", "browse-next", can_next, cx)),
             );
         }
         if self.browse_filters_open {

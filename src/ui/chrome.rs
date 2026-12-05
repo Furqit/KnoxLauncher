@@ -306,7 +306,7 @@ impl KnoxApp {
         id: &str,
         local: Option<PathBuf>,
     ) -> Result<(), String> {
-        if !id.bytes().all(|value| value.is_ascii_digit()) {
+        if local.is_none() && !id.bytes().all(|value| value.is_ascii_digit()) {
             return Err("invalid Workshop item id".to_owned());
         }
         if crate::store::game_running() {

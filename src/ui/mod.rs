@@ -310,6 +310,8 @@ pub struct KnoxApp {
     source: ModSource,
     mod_type: ModType,
     mod_row_menu: Option<String>,
+    mod_selected: std::collections::HashSet<String>,
+    mod_visible: Vec<String>,
     mod_sort: ModSort,
     detail: Option<String>,
     detail_disk: Option<(String, u64)>,
@@ -365,6 +367,7 @@ pub struct KnoxApp {
     browse_category: Option<&'static str>,
     browse_build: Option<&'static str>,
     browse_sort_open: bool,
+    browse_prefetching: bool,
     browse_filters_open: bool,
     browse_days: Option<u64>,
     browse_bytecode: Option<bool>,
@@ -459,5 +462,6 @@ struct Confirm {
 enum ConfirmKind {
     Workshop { id: String },
     Local { id: String, dir: PathBuf },
+    Bulk { items: Vec<(String, Option<PathBuf>)> },
     Profile { id: String },
 }

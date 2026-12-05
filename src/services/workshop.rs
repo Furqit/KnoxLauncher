@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -127,6 +127,55 @@ pub fn preview_path(id: &str) -> Option<PathBuf> {
         return None;
     }
     crate::settings::config_dir().map(|dir| dir.join("cache/thumbs").join(format!("{id}.jpg")))
+}
+
+#[must_use]
+pub fn thumbnail_path(id: &str) -> Option<PathBuf> {
+    if !numeric_id(id) {
+        return None;
+    }
+    crate::settings::config_dir().map(|dir| dir.join("cache/thumbs").join(format!("{id}-512.jpg")))
+}
+
+#[must_use]
+pub fn display_thumbnail(id: &str) -> Option<PathBuf> {
+    thumbnail_path(id)
+        .filter(|path| path.is_file())
+        .or_else(|| preview_path(id).filter(|path| path.is_file()))
+}
+
+#[must_use]
+pub fn thumbnail_ready(id: &str) -> bool {
+    thumbnail_path(id).is_some_and(|path| preview_ready(&path))
+        || preview_path(id).is_some_and(|path| preview_ready(&path))
+}
+
+fn thumbnail_url(url: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!(
+        "{url}{separator}imw=512&imh=288&ima=fit&impolicy=Letterbox\
+         &imcolor=%23000000&letterbox=true"
+    )
+}
+
+#[must_use]
+pub fn display_title(item: &WorkshopItem) -> String {
+    let title = item.title.trim();
+    if title.is_empty() || title.bytes().all(|byte| byte.is_ascii_digit()) {
+        "Untitled Workshop item".to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+#[must_use]
+pub fn display_creator(item: &WorkshopItem) -> String {
+    item.creator_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or("Unknown creator")
+        .to_owned()
 }
 
 fn preview_url_allowed(url: &str) -> bool {
@@ -268,53 +317,114 @@ pub fn download_description_images(urls: &[String]) {
             }
         });
     }
+    prune_image_cache();
+}
+
+const IMAGE_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
+const IMAGE_CACHE_TARGET: u64 = 48 * 1024 * 1024;
+const TEMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+fn prune_image_cache_at(root: &Path, limit: u64, target: u64) {
+    use std::time::SystemTime;
+    let now = SystemTime::now();
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total = 0u64;
+    for folder in ["thumbs", "description"] {
+        let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if entry.path().extension().is_some_and(|ext| ext == "download") {
+                if now.duration_since(modified).is_ok_and(|age| age > TEMP_MAX_AGE) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+                continue;
+            }
+            total = total.saturating_add(meta.len());
+            files.push((modified, meta.len(), entry.path()));
+        }
+    }
+    if total <= limit {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, len, path) in files {
+        if total <= target {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+pub fn prune_image_cache() {
+    if let Some(root) = crate::settings::config_dir() {
+        prune_image_cache_at(&root.join("cache"), IMAGE_CACHE_LIMIT, IMAGE_CACHE_TARGET);
+    }
+}
+
+fn preview_job(item: &WorkshopItem) -> Option<(PathBuf, PathBuf, String)> {
+    if item.preview_url.is_empty() || !preview_url_allowed(&item.preview_url) {
+        return None;
+    }
+    let path = thumbnail_path(&item.id)?;
+    if preview_ready(&path) {
+        return None;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let temp = path.with_extension("download");
+    let _ = std::fs::remove_file(&temp);
+    Some((path, temp, thumbnail_url(&item.preview_url)))
+}
+
+fn fetch_preview(path: &Path, temp: &Path, url: &str) -> bool {
+    let ok = Command::new("curl")
+        .args([
+            "-sS",
+            "-f",
+            "--max-time",
+            "20",
+            "--max-filesize",
+            "20971520",
+            "--proto",
+            "=https",
+            "-o",
+        ])
+        .arg(temp)
+        .arg("--")
+        .arg(url)
+        .status()
+        .is_ok_and(|status| status.success());
+    if ok && preview_ready(temp) {
+        let _ = std::fs::rename(temp, path);
+        true
+    } else {
+        let _ = std::fs::remove_file(temp);
+        false
+    }
+}
+
+pub fn download_preview(item: &WorkshopItem) -> bool {
+    preview_job(item).is_some_and(|(path, temp, url)| fetch_preview(&path, &temp, &url))
 }
 
 pub fn download_previews(items: &[WorkshopItem]) {
-    let mut queued: Vec<(std::path::PathBuf, std::path::PathBuf, String)> = Vec::new();
-    for item in items {
-        if item.preview_url.is_empty() || !preview_url_allowed(&item.preview_url) {
-            continue;
-        }
-        let Some(path) = preview_path(&item.id) else {
-            continue;
-        };
-        if preview_ready(&path) {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let temp = path.with_extension("download");
-        let _ = std::fs::remove_file(&temp);
-        queued.push((path, temp, item.preview_url.clone()));
-    }
+    let queued: Vec<(PathBuf, PathBuf, String)> = items.iter().filter_map(preview_job).collect();
     for chunk in queued.chunks(8) {
         std::thread::scope(|scope| {
             for (path, temp, url) in chunk {
                 scope.spawn(move || {
-                    let ok = Command::new("curl")
-                        .args([
-                            "-sS",
-                            "-f",
-                            "--max-time",
-                            "20",
-                            "--max-filesize",
-                            "20971520",
-                            "--proto",
-                            "=https",
-                            "-o",
-                        ])
-                        .arg(temp)
-                        .arg("--")
-                        .arg(url)
-                        .status()
-                        .is_ok_and(|status| status.success());
-                    if ok && preview_ready(temp) {
-                        let _ = std::fs::rename(temp, path);
-                    } else {
-                        let _ = std::fs::remove_file(temp);
-                    }
+                    fetch_preview(path, temp, url);
                 });
             }
         });

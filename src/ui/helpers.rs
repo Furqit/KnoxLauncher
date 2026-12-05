@@ -12,6 +12,14 @@ pub(super) fn open_with_desktop(path: &Path) {
     let _ = spec.spawn();
 }
 
+pub(super) fn open_link(url: &str) {
+    if dialogs_disabled() {
+        return;
+    }
+    let spec = crate::platform::open_url(crate::platform::current(), url);
+    let _ = spec.spawn();
+}
+
 pub(super) fn has_folder_picker() -> bool {
     if dialogs_disabled() {
         return false;

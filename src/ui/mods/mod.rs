@@ -170,6 +170,11 @@ impl KnoxApp {
             ModSort::LoadOrder | ModSort::EnabledFirst => {}
         }
 
+        self.mod_visible = enabled_items
+            .iter()
+            .map(|item| item.id.clone())
+            .chain(disabled_items.iter().map(|item| item.id.clone()))
+            .collect();
         let active_filters = ModFilters::from_applied(self).active_count();
 
         let mut page = div().w_full().flex().flex_col().gap_5();
@@ -195,7 +200,7 @@ impl KnoxApp {
             },
         );
 
-        page = page.child(
+        page = page.child(if self.mod_selected.is_empty() {
             div()
                 .relative()
                 .flex()
@@ -216,8 +221,10 @@ impl KnoxApp {
                         cx.notify();
                     }),
                 ))
-                .child(filters_button),
-        );
+                .child(filters_button)
+        } else {
+            self.render_mod_selection_bar(cx)
+        });
 
         if self.scanning {
             page =
@@ -357,5 +364,142 @@ impl KnoxApp {
             );
         }
         page
+    }
+
+    fn render_mod_selection_bar(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_3()
+            .child(
+                sans(div(), 12.)
+                    .text_color(rgb(TEXT))
+                    .child(format!("{} selected", self.mod_selected.len())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.bulk_button(
+                        "mods-select-all",
+                        "check_box",
+                        "Select all",
+                        false,
+                        cx,
+                        |this, cx| this.select_all_mods(cx),
+                    ))
+                    .child(self.bulk_button(
+                        "mods-unselect-all",
+                        "check_box_outline_blank",
+                        "Unselect all",
+                        false,
+                        cx,
+                        |this, cx| this.clear_mod_selection(cx),
+                    ))
+                    .child(self.bulk_button(
+                        "mods-bulk-enable",
+                        "check",
+                        "Enable",
+                        false,
+                        cx,
+                        |this, cx| this.enable_selected_mods(cx),
+                    ))
+                    .child(self.bulk_button(
+                        "mods-bulk-disable",
+                        "close",
+                        "Disable",
+                        false,
+                        cx,
+                        |this, cx| this.disable_selected_mods(cx),
+                    ))
+                    .child(self.bulk_button(
+                        "mods-bulk-uninstall",
+                        "delete",
+                        "Uninstall",
+                        true,
+                        cx,
+                        |this, cx| this.confirm_uninstall_selected(cx),
+                    )),
+            )
+    }
+
+    fn bulk_button(
+        &self,
+        id: &'static str,
+        glyph: &'static str,
+        label: &'static str,
+        danger: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let key = format!("bulk:{id}");
+        div()
+            .id((id.into(), label.to_owned()))
+            .tag(move || key.clone())
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .interactive()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(RULE))
+            .bg(rgb(CARD))
+            .text_color(rgb(if danger { RUST } else { MUTED }))
+            .when(danger, |el| el.hover(|el| el.bg(rgb(RUST_DIM)).text_color(rgb(0xffdad7))))
+            .when(!danger, |el| el.hover(hover_surface_text))
+            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
+            .child(icon(div(), 14.).child(glyph))
+            .child(sans(div(), 11.).child(label))
+    }
+
+    fn select_all_mods(&mut self, cx: &mut Context<Self>) {
+        self.mod_selected = self.mod_visible.iter().cloned().collect();
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn clear_mod_selection(&mut self, cx: &mut Context<Self>) {
+        self.mod_selected.clear();
+        cx.notify();
+    }
+
+    fn toggle_mod_selected(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.mod_selected.insert(id.to_owned()) {
+            self.mod_selected.remove(id);
+        }
+        cx.notify();
+    }
+
+    fn enable_selected_mods(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
+        match self.session.enable_compatible(&ids) {
+            Ok(count) => {
+                self.message(format!("Enabled {count} mod(s)"), cx);
+                self.clear_mod_selection(cx);
+                self.refresh_mod_caches();
+                cx.notify();
+            }
+            Err(error) => self.fail("Could not enable selected mods", &error, cx),
+        }
+    }
+
+    fn disable_selected_mods(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
+        match self.session.disable_mods(&ids) {
+            Ok(count) => {
+                self.message(format!("Disabled {count} mod(s)"), cx);
+                self.clear_mod_selection(cx);
+                self.refresh_mod_caches();
+                cx.notify();
+            }
+            Err(error) => self.fail("Could not disable selected mods", &error, cx),
+        }
     }
 }

@@ -25,6 +25,34 @@ impl KnoxApp {
         self.open_confirm(kind, name, "Uninstall", body, success, failure, close_detail, cx);
     }
 
+    pub(in crate::ui) fn confirm_uninstall_selected(&mut self, cx: &mut Context<Self>) {
+        let items: Vec<(String, Option<PathBuf>)> = self
+            .mod_selected
+            .iter()
+            .filter_map(|id| {
+                let item = self.session.mods.iter().find(|item| &item.id == id)?;
+                Some(item.workshop_id.map_or_else(
+                    || (item.id.clone(), Some(item.dir.clone())),
+                    |workshop| (workshop.to_string(), None),
+                ))
+            })
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let count = items.len();
+        self.open_confirm(
+            ConfirmKind::Bulk { items },
+            &format!("{count} selected mods"),
+            "Uninstall",
+            "This deletes the selected mods and cannot be undone.",
+            "Uninstalled selected mods",
+            "Could not uninstall selected mods",
+            false,
+            cx,
+        );
+    }
+
     pub(in crate::ui) fn confirm_delete_profile(
         &mut self,
         id: String,
@@ -75,6 +103,21 @@ impl KnoxApp {
         let outcome = match confirm.kind {
             ConfirmKind::Workshop { id } => self.uninstall_workshop(&id, None),
             ConfirmKind::Local { id, dir } => self.uninstall_workshop(&id, Some(dir)),
+            ConfirmKind::Bulk { items } => {
+                let mut errors = Vec::new();
+                for (id, local) in items {
+                    if let Err(error) = self.uninstall_workshop(&id, local) {
+                        errors.push(error);
+                    }
+                }
+                if errors.is_empty() {
+                    self.mod_selected.clear();
+                    self.refresh_mod_caches();
+                    Ok(())
+                } else {
+                    Err(errors.join("; "))
+                }
+            }
             ConfirmKind::Profile { id } => {
                 self.session.delete_profile(&id).map_err(|error| error.to_string())
             }
