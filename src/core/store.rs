@@ -1,11 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const BACKUP_LIMIT: usize = 10;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, thiserror::Error)]
@@ -51,13 +50,44 @@ fn finish_write(mut file: File, temp: &Path, path: &Path, bytes: &[u8]) -> io::R
 fn replace_file(temp: &Path, path: &Path) -> io::Result<()> {
     match fs::rename(temp, path) {
         Ok(()) => Ok(()),
-        #[cfg(windows)]
-        Err(_) if path.exists() => {
-            fs::remove_file(path)?;
-            fs::rename(temp, path)
-        }
+        Err(_) if path.is_file() => replace_via_backup(temp, path),
         Err(error) => Err(error),
     }
+}
+
+fn replace_via_backup(temp: &Path, path: &Path) -> io::Result<()> {
+    let backup = temp_path(path, 0);
+    fs::rename(path, &backup)?;
+    match fs::rename(temp, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = fs::rename(&backup, path);
+            Err(error)
+        }
+    }
+}
+
+pub fn backup_copy(path: &Path, tag: &str) -> io::Result<PathBuf> {
+    let seconds =
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
+    let base = {
+        let mut name = path.file_name().unwrap_or_else(|| OsStr::new("knox")).to_os_string();
+        name.push(format!(".{tag}-{seconds}"));
+        name
+    };
+    let mut destination = directory_of(path).join(&base);
+    let mut suffix = 1u32;
+    while destination.exists() {
+        let mut name = base.clone();
+        name.push(format!("-{suffix}"));
+        destination = directory_of(path).join(name);
+        suffix = suffix.saturating_add(1);
+    }
+    fs::copy(path, &destination)?;
+    Ok(destination)
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -79,81 +109,19 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[must_use]
-fn sanitize(path: &Path) -> String {
-    let mut out = String::new();
-    for component in path.components() {
-        let part = match component {
-            Component::Prefix(prefix) => prefix.as_os_str().to_string_lossy(),
-            Component::RootDir | Component::CurDir => continue,
-            Component::ParentDir => "up".into(),
-            Component::Normal(name) => name.to_string_lossy(),
-        };
-        let clean: String = part
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-            .collect();
-        if clean.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push('_');
-        }
-        out.push_str(&clean);
-    }
-    if out.is_empty() { "root".to_owned() } else { out }
+pub fn recovery_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_else(|| OsStr::new("knox-list")).to_os_string();
+    name.push(".knox-recover");
+    directory_of(path).join(name)
 }
 
-fn backup_key(name: &str) -> Option<(u64, u64)> {
-    let stem = name.strip_suffix(".txt")?;
-    let (seconds, suffix) = match stem.split_once('-') {
-        Some((seconds, suffix)) => (seconds, suffix.parse::<u64>().ok()?),
-        None => (stem, 0),
-    };
-    Some((seconds.parse::<u64>().ok()?, suffix))
-}
-
-fn rotate(dir: &Path) -> io::Result<()> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if let Some(key) = backup_key(name) {
-            files.push((key, entry.path()));
-        }
-    }
-    files.sort_by_key(|item| item.0);
-    for (_, path) in files.into_iter().rev().skip(BACKUP_LIMIT) {
-        fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-pub fn backup(path: &Path, backup_root: &Path) -> io::Result<Option<PathBuf>> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+pub fn keep_recovery(path: &Path) -> io::Result<()> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    if !metadata.is_file() {
-        return Ok(None);
-    }
-
-    let dir = backup_root.join(sanitize(directory_of(path)));
-    fs::create_dir_all(&dir)?;
-    let seconds =
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
-    let mut destination = dir.join(format!("{seconds}.txt"));
-    let mut suffix = 1u64;
-    while destination.exists() {
-        destination = dir.join(format!("{seconds}-{suffix}.txt"));
-        suffix = suffix.saturating_add(1);
-    }
-    fs::copy(path, &destination)?;
-    rotate(&dir)?;
-    Ok(Some(destination))
+    atomic_write(&recovery_path(path), &bytes)
 }
 
 pub fn write_guarded(path: &Path, bytes: &[u8], game_running: bool) -> Result<(), WriteError> {
@@ -163,57 +131,6 @@ pub fn write_guarded(path: &Path, bytes: &[u8], game_running: bool) -> Result<()
     atomic_write(path, bytes).map_err(|source| WriteError::Io { path: path.to_path_buf(), source })
 }
 
-#[cfg(target_os = "linux")]
-fn proc_running() -> bool {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return false;
-    };
-    for entry in entries.filter_map(Result::ok) {
-        let pid = entry.file_name();
-        let Some(pid) = pid.to_str() else {
-            continue;
-        };
-        if pid.parse::<u32>().is_err() {
-            continue;
-        }
-        let path = entry.path();
-        let comm = fs::read_to_string(path.join("comm")).unwrap_or_default();
-        let cmdline = fs::read(path.join("cmdline")).unwrap_or_default();
-        if is_game_process(comm.trim(), &cmdline) {
-            return true;
-        }
-    }
-    false
-}
-
-#[cfg(target_os = "linux")]
-fn is_game_process(comm: &str, cmdline: &[u8]) -> bool {
-    if matches!(comm, "ProjectZomboid64" | "ProjectZomboid32" | "ProjectZomboid6") {
-        return true;
-    }
-    let text = String::from_utf8_lossy(cmdline).replace('\0', " ").to_ascii_lowercase();
-    let main = text.contains("zombie/gamestates/mainscreenstate")
-        || text.contains("zombie.gamestates.mainscreenstate");
-    let game = text.contains("projectzomboid") || text.contains("zomboid.jar");
-    main && game
-}
-
-#[cfg(windows)]
-fn tasklist_running() -> bool {
-    let Ok(output) = crate::platform::hidden_command("tasklist")
-        .args(["/FI", "IMAGENAME eq ProjectZomboid64.exe"])
-        .output()
-    else {
-        return false;
-    };
-    String::from_utf8_lossy(&output.stdout).contains("ProjectZomboid64.exe")
-}
-
 pub fn game_running() -> bool {
-    #[cfg(target_os = "linux")]
-    return proc_running();
-    #[cfg(windows)]
-    return tasklist_running();
-    #[cfg(not(any(target_os = "linux", windows)))]
-    return false;
+    crate::platform::game_pid().is_some()
 }

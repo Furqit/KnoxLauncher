@@ -50,6 +50,7 @@ impl KnoxApp {
             }
         }
         self.config_mods = crate::config::ModSettings::load(&crate::config::mods_path(&cache)).ok();
+        self.mod_generation = self.mod_generation.wrapping_add(1);
     }
 
     pub(in crate::ui) fn set_config_value(
@@ -232,7 +233,7 @@ impl KnoxApp {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.reset_launch_defaults(cx);
                                 }))
-                                .child("Reset defaults"),
+                                .child("Reset launch defaults"),
                         )
                         .child(
                             sans(div(), 11.)

@@ -21,19 +21,40 @@ impl ValueKind {
     }
 }
 
-fn read_lines(path: &Path) -> io::Result<Vec<String>> {
+fn read_lines(path: &Path) -> io::Result<(Vec<String>, &'static str, bool)> {
     let text = std::fs::read_to_string(path)?;
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    if lines.is_empty() && !text.is_empty() {
-        lines.push(String::new());
-    }
-    Ok(lines)
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing = text.ends_with('\n');
+    let body = text
+        .strip_suffix('\n')
+        .map_or(text.as_str(), |body| body.strip_suffix('\r').unwrap_or(body));
+    let lines: Vec<String> = if body.is_empty() {
+        Vec::new()
+    } else {
+        body.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned()).collect()
+    };
+    Ok((lines, newline, trailing))
 }
 
-fn save_lines(path: &Path, lines: &[String]) -> io::Result<()> {
-    let mut text = lines.join("\n");
-    text.push('\n');
+fn save_lines(path: &Path, lines: &[String], newline: &str, trailing: bool) -> io::Result<()> {
+    let mut text = lines.join(newline);
+    if trailing {
+        text.push_str(newline);
+    }
     save_guarded(path, text.as_bytes())
+}
+
+fn split_inline_comment(text: &str) -> (&str, &str) {
+    let at = text.find("//").or_else(|| text.find('#')).unwrap_or(text.len());
+    text.split_at(at)
+}
+
+fn rewrite_value(prefix: &str, rest: &str, value: &str) -> String {
+    let (before_comment, comment) = split_inline_comment(rest);
+    let lead = before_comment.len() - before_comment.trim_start().len();
+    let trimmed = &before_comment[lead..];
+    let trail = &trimmed[trimmed.trim_end().len()..];
+    format!("{prefix}{}{value}{trail}{comment}", &before_comment[..lead])
 }
 
 trait KeyedOption {
@@ -72,23 +93,25 @@ impl KeyedOption for GameOption {
 pub struct GameSettings {
     path: PathBuf,
     lines: Vec<String>,
+    newline: &'static str,
+    trailing_newline: bool,
     pub options: Vec<GameOption>,
 }
 
 impl GameSettings {
     pub fn load(path: &Path) -> io::Result<Self> {
-        let lines = read_lines(path)?;
+        let (lines, newline, trailing_newline) = read_lines(path)?;
         let mut options = Vec::new();
         for (index, line) in lines.iter().enumerate() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else {
+            let Some((key, rest)) = line.split_once('=') else {
                 continue;
             };
             let key = key.trim().to_owned();
-            let value = value.trim().to_owned();
+            let value = split_inline_comment(rest).0.trim().to_owned();
             options.push(GameOption {
                 readonly: key.eq_ignore_ascii_case("version"),
                 kind: ValueKind::of(&value),
@@ -97,7 +120,7 @@ impl GameSettings {
                 line: index,
             });
         }
-        Ok(Self { path: path.to_path_buf(), lines, options })
+        Ok(Self { path: path.to_path_buf(), lines, newline, trailing_newline, options })
     }
 
     #[must_use]
@@ -115,6 +138,15 @@ impl GameSettings {
         self.set(index, value)
     }
 
+    pub fn set_keys(&mut self, pairs: &[(&str, &str)]) -> io::Result<()> {
+        let mut updated = self.clone();
+        for (key, value) in pairs {
+            updated.set_key(key, value)?;
+        }
+        *self = updated;
+        Ok(())
+    }
+
     pub fn set(&mut self, index: usize, value: &str) -> io::Result<()> {
         let Some(option) = self.options.get_mut(index) else {
             return Err(io::Error::other("unknown option"));
@@ -125,13 +157,17 @@ impl GameSettings {
         option.value = value.to_owned();
         option.kind = ValueKind::of(value);
         if let Some(line) = self.lines.get_mut(option.line) {
-            *line = format!("{}={}", option.key, option.value);
+            let (prefix, rest) = match line.find('=') {
+                Some(at) => (line[..=at].to_owned(), line[at + 1..].to_owned()),
+                None => (format!("{}=", option.key), String::new()),
+            };
+            *line = rewrite_value(&prefix, &rest, &option.value);
         }
         Ok(())
     }
 
     pub fn save(&self) -> io::Result<()> {
-        save_lines(&self.path, &self.lines)
+        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline)
     }
 }
 
@@ -169,17 +205,6 @@ impl ModOptionKind {
             Self::Tickbox => "tickbox",
             Self::TextEntry => "text",
             Self::Combobox => "choice",
-            Self::Keybind => "keybind",
-            Self::Other => "value",
-        }
-    }
-
-    const fn raw(self) -> &'static str {
-        match self {
-            Self::Slider => "slider",
-            Self::Tickbox => "tickbox",
-            Self::TextEntry => "textentry",
-            Self::Combobox => "combobox",
             Self::Keybind => "keybind",
             Self::Other => "value",
         }
@@ -223,12 +248,14 @@ impl ModOption {
 pub struct ModSettings {
     path: PathBuf,
     lines: Vec<String>,
+    newline: &'static str,
+    trailing_newline: bool,
     pub options: Vec<ModOption>,
 }
 
 impl ModSettings {
     pub fn load(path: &Path) -> io::Result<Self> {
-        let lines = read_lines(path)?;
+        let (lines, newline, trailing_newline) = read_lines(path)?;
         let mut options = Vec::new();
         for (index, line) in lines.iter().enumerate() {
             let trimmed = line.trim();
@@ -245,11 +272,11 @@ impl ModSettings {
                 kind: ModOptionKind::parse(kind.trim()),
                 mod_id: mod_id.trim().to_owned(),
                 key: key.trim().to_owned(),
-                value: value.trim().to_owned(),
+                value: split_inline_comment(value).0.trim().to_owned(),
                 line: index,
             });
         }
-        Ok(Self { path: path.to_path_buf(), lines, options })
+        Ok(Self { path: path.to_path_buf(), lines, newline, trailing_newline, options })
     }
 
     #[must_use]
@@ -273,14 +300,18 @@ impl ModSettings {
         };
         option.value = value.to_owned();
         if let Some(line) = self.lines.get_mut(option.line) {
-            *line =
-                format!("{}|{}|{}|{}", option.kind.raw(), option.mod_id, option.key, option.value);
+            let Some(at) = line.match_indices('|').nth(2).map(|(at, _)| at) else {
+                return Ok(());
+            };
+            let prefix = line[..=at].to_owned();
+            let rest = line[at + 1..].to_owned();
+            *line = rewrite_value(&prefix, &rest, &option.value);
         }
         Ok(())
     }
 
     pub fn save(&self) -> io::Result<()> {
-        save_lines(&self.path, &self.lines)
+        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline)
     }
 
     #[must_use]

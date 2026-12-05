@@ -1,55 +1,38 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use knox_launcher::activefile;
-use knox_launcher::store;
+use knox_launcher::app::Session;
+use knox_launcher::install::DetectEnv;
+use knox_launcher::model::Platform;
 use knox_launcher::targets::{ServerMods, read_server_ini, write_server_mods};
 use tempfile::TempDir;
 
-fn toggle_id(ids: &mut Vec<String>, id: &str, on: bool) {
-    if on {
-        if !ids.iter().any(|existing| existing.as_str() == id) {
-            ids.push(id.to_owned());
-        }
-    } else {
-        ids.retain(|existing| existing.as_str() != id);
-    }
-}
-
-fn is_ini(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
-}
-
-fn toggle(path: &Path, id: &str, on: bool) -> Option<PathBuf> {
-    let text = fs::read_to_string(path).expect("read target");
-    let root = path.parent().expect("target parent").join(".knox-launcher-backups");
-    let saved = store::backup(path, &root).expect("backup target");
-    let written = if is_ini(path) {
-        let mut mods = read_server_ini(path).expect("read server ini");
-        toggle_id(&mut mods.mods, id, on);
-        write_server_mods(&text, &mods)
-    } else {
-        let mut list = activefile::parse(&text).expect("parse active list");
-        toggle_id(&mut list.mods, id, on);
-        activefile::replace_mods(&text, &list.mods).expect("rewrite active list")
-    };
-    store::write_guarded(path, written.as_bytes(), false).expect("write target");
-    saved
-}
-
-fn list_file(name: &str, contents: &str) -> (TempDir, PathBuf) {
+fn session(relative: &str, contents: &str) -> (TempDir, Session, PathBuf) {
     let temp = TempDir::new().expect("tempdir");
-    let path = temp.path().join(name);
+    let game_dir = temp.path().join("game");
+    fs::create_dir_all(&game_dir).expect("create game directory");
+    fs::write(game_dir.join("projectzomboid.jar"), b"jar").expect("write game jar");
+    let cache = temp.path().join("Zomboid");
+    let path = cache.join(relative);
+    fs::create_dir_all(path.parent().expect("list parent")).expect("create list directory");
     fs::write(&path, contents).expect("write list");
-    (temp, path)
+    let env = DetectEnv {
+        home: temp.path().to_path_buf(),
+        platform: Platform::Linux,
+        steam_roots: Vec::new(),
+        manual: vec![game_dir],
+        cache_dir: Some(cache),
+    };
+    (temp, Session::with_env(env), path)
 }
 
 #[test]
 fn toggle_should_add_a_mod_once_and_preserve_maps_and_unknown_blocks() {
-    let (_temp, path) = list_file("mods.txt", include_str!("fixtures/lists/unknown_blocks.txt"));
+    let (_temp, mut session, path) =
+        session("mods/default.txt", include_str!("fixtures/lists/unknown_blocks.txt"));
 
-    toggle(&path, "NewMod", true);
-    toggle(&path, "NewMod", true);
+    session.toggle("NewMod", true).expect("enable mod");
+    session.toggle("NewMod", true).expect("enable mod twice");
 
     let text = fs::read_to_string(&path).expect("read list");
     assert_eq!(
@@ -57,7 +40,7 @@ fn toggle_should_add_a_mod_once_and_preserve_maps_and_unknown_blocks() {
         1,
         "enabling twice must not duplicate the id"
     );
-    let list = activefile::parse(&text).expect("parse rewritten list");
+    let list = knox_launcher::activefile::parse(&text).expect("parse rewritten list");
     assert_eq!(list.mods, ["Old", "NewMod"]);
     assert_eq!(list.maps, ["Muldraugh, KY", "West Point, KY"]);
     assert!(text.contains("// kept by hand"));
@@ -67,33 +50,35 @@ fn toggle_should_add_a_mod_once_and_preserve_maps_and_unknown_blocks() {
 
 #[test]
 fn toggle_should_remove_a_mod_without_touching_maps() {
-    let (_temp, path) = list_file("mods.txt", include_str!("fixtures/lists/example.txt"));
+    let (_temp, mut session, path) =
+        session("mods/default.txt", include_str!("fixtures/lists/example.txt"));
 
-    toggle(&path, "CVI", false);
+    session.toggle("CVI", false).expect("disable mod");
 
     let text = fs::read_to_string(&path).expect("read list");
-    let list = activefile::parse(&text).expect("parse rewritten list");
+    let list = knox_launcher::activefile::parse(&text).expect("parse rewritten list");
     assert_eq!(list.mods, ["ZombieBuddy"]);
     assert_eq!(list.maps, ["Muldraugh, KY"]);
     assert!(!text.contains("mod = CVI,"));
 }
 
 #[test]
-fn toggle_should_leave_a_backup_of_the_original_list() {
-    let (_temp, path) = list_file("mods.txt", include_str!("fixtures/lists/example.txt"));
-    let original = fs::read(&path).expect("read original");
+fn toggle_should_not_create_a_backup_of_the_original_list() {
+    let (temp, mut session, _path) =
+        session("mods/default.txt", include_str!("fixtures/lists/example.txt"));
 
-    let saved = toggle(&path, "NewMod", true).expect("backup was created");
+    session.toggle("NewMod", true).expect("enable mod");
 
-    assert_eq!(fs::read(&saved).expect("read backup"), original);
-    assert!(saved.to_string_lossy().contains(".knox-launcher-backups"));
+    assert!(!temp.path().join("Zomboid/knox-launcher/backups").exists());
+    assert!(!temp.path().join("Zomboid/mods/.knox-launcher-backups").exists());
 }
 
 #[test]
 fn toggle_should_add_and_remove_a_server_mod_without_losing_other_keys() {
-    let (_temp, path) = list_file("Bridge.ini", include_str!("fixtures/cache/Server/Bridge.ini"));
+    let (_temp, mut session, path) =
+        session("Server/Bridge.ini", include_str!("fixtures/cache/Server/Bridge.ini"));
 
-    toggle(&path, "Added", true);
+    session.toggle("Added", true).expect("enable server mod");
 
     let text = fs::read_to_string(&path).expect("read server ini");
     let mods = read_server_ini(&path).expect("parse server ini");
@@ -103,7 +88,7 @@ fn toggle_should_add_and_remove_a_server_mod_without_losing_other_keys() {
     assert!(text.contains("Description=no equals sign here"));
     assert!(!text.contains("Added ;"));
 
-    toggle(&path, "Added", false);
+    session.toggle("Added", false).expect("disable server mod");
 
     let mods = read_server_ini(&path).expect("parse server ini after disable");
     assert_eq!(mods.mods, ["BridgeMod", "ZombieBuddy", "LeafBridge"]);
@@ -112,9 +97,10 @@ fn toggle_should_add_and_remove_a_server_mod_without_losing_other_keys() {
 
 #[test]
 fn toggle_should_append_missing_server_keys_in_canonical_form() {
-    let (_temp, path) = list_file("Bare.ini", include_str!("fixtures/cache/Server/Bare.ini"));
+    let (_temp, mut session, path) =
+        session("Server/Bare.ini", include_str!("fixtures/cache/Server/Bare.ini"));
 
-    toggle(&path, "Solo", true);
+    session.toggle("Solo", true).expect("enable server mod");
 
     let text = fs::read_to_string(&path).expect("read server ini");
     assert!(text.contains("ServerName=Bare\n"));
@@ -156,8 +142,9 @@ fn run_cli(args: &[&str]) -> std::process::Output {
 
 #[cfg(feature = "dev-cli")]
 #[test]
-fn cli_toggle_should_enable_a_mod_and_print_the_backup() {
-    let (_temp, path) = list_file("mods.txt", include_str!("fixtures/lists/example.txt"));
+fn cli_toggle_should_enable_a_mod_and_write_the_target() {
+    let (temp, _session, path) =
+        session("mods/default.txt", include_str!("fixtures/lists/example.txt"));
     let path_text = path.to_string_lossy().into_owned();
 
     let output = run_cli(&["toggle", &path_text, "Injected", "on", "--force"]);
@@ -165,7 +152,9 @@ fn cli_toggle_should_enable_a_mod_and_print_the_backup() {
     assert!(output.status.success(), "cli failed: {}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains(&path_text));
-    assert!(stdout.contains(".knox-launcher-backups"));
-    let list = activefile::parse(&fs::read_to_string(&path).expect("read list")).expect("parse");
+    assert!(!stdout.contains("backup"));
+    let list = knox_launcher::activefile::parse(&fs::read_to_string(&path).expect("read list"))
+        .expect("parse");
     assert_eq!(list.mods, ["ZombieBuddy", "CVI", "Injected"]);
+    assert!(!temp.path().join("Zomboid/mods/.knox-launcher-backups").exists());
 }

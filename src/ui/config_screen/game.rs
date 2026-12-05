@@ -134,27 +134,24 @@ impl KnoxApp {
                     "Borderless" => ("false", "true"),
                     _ => ("false", "false"),
                 };
-                if !self.set_game_option("fullScreen", full, cx)
-                    || !self.set_game_option("borderless", borderless, cx)
+                if !self.apply_game_options(&[("fullScreen", full), ("borderless", borderless)], cx)
                 {
                     return;
                 }
             }
             GameControl::Resolution => {
                 let (width, height) = value.split_once('x').unwrap_or(("1920", "1080"));
-                if !self.set_game_option("width", width, cx)
-                    || !self.set_game_option("height", height, cx)
-                {
+                if !self.apply_game_options(&[("width", width), ("height", height)], cx) {
                     return;
                 }
             }
             GameControl::Fps => {
-                if !self.set_game_option("frameRate", value, cx) {
+                if !self.apply_game_options(&[("frameRate", value)], cx) {
                     return;
                 }
             }
             GameControl::Vsync => {
-                if !self.set_game_option("vsync", value, cx) {
+                if !self.apply_game_options(&[("vsync", value)], cx) {
                     return;
                 }
             }
@@ -169,10 +166,9 @@ impl KnoxApp {
         self.message("Config saved", cx);
     }
 
-    pub(in crate::ui) fn set_game_option(
+    pub(in crate::ui) fn apply_game_options(
         &mut self,
-        key: &str,
-        value: &str,
+        changes: &[(&str, &str)],
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(cache) = self.session.install.as_ref().map(|install| install.cache_dir.clone())
@@ -183,12 +179,16 @@ impl KnoxApp {
         let path = crate::config::game_path(&cache);
         let mut game = match crate::config::GameSettings::load(&path) {
             Ok(game) => game,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.message("options.ini not found; start Project Zomboid once to create it", cx);
+                return false;
+            }
             Err(error) => {
                 self.fail("Could not reload options.ini", &error, cx);
                 return false;
             }
         };
-        if let Err(error) = game.set_key(key, value).and_then(|()| game.save()) {
+        if let Err(error) = game.set_keys(changes).and_then(|()| game.save()) {
             self.fail("Could not save options.ini", &error, cx);
             return false;
         }

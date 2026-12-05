@@ -9,8 +9,40 @@ impl KnoxApp {
             .iter()
             .filter(|issue| issue.severity == Severity::Block)
             .count();
-        let warns = self.session.report.issues.len().saturating_sub(blocks);
+        let warns = self.session.report.issues.len().saturating_sub(blocks)
+            + self.session.load_notices.len();
         let mut rows = div().flex().flex_col();
+        for notice in &self.session.load_notices {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(rgb(RULE))
+                    .child(div().mt_1().size(px(6.)).rounded_full().bg(rgb(MUTED)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                sans(div().truncate(), 12.)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT))
+                                    .child("Launcher data"),
+                            )
+                            .child(
+                                sans(div().truncate(), 10.)
+                                    .text_color(rgb(MUTED))
+                                    .child(notice.clone()),
+                            ),
+                    ),
+            );
+        }
         for (index, issue) in self
             .session
             .report
@@ -155,11 +187,15 @@ impl KnoxApp {
         self.quickfix_open = false;
         self.blocked_dialog = false;
         let logs = self.session.install.as_ref().map(|install| install.cache_dir.join("Logs"));
-        if let Some(logs) = logs {
-            open_with_desktop(&logs);
-            self.message("Opened logs folder", cx);
-        } else {
-            self.message("No logs folder for this install", cx);
+        match logs {
+            Some(logs) if logs.is_dir() => {
+                open_with_desktop(&logs);
+                self.message("Opened logs folder", cx);
+            }
+            Some(logs) => {
+                self.message(format!("Logs folder not found: {}", logs.display()), cx);
+            }
+            None => self.message("No logs folder for this install", cx),
         }
     }
 }

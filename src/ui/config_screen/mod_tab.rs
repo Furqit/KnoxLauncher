@@ -126,6 +126,8 @@ impl KnoxApp {
                         let tag = format!("config-edit:{row_id}");
                         move || tag
                     })
+                    .role(gpui_kit::Role::Button)
+                    .aria_label("Edit setting")
                     .interactive()
                     .flex()
                     .items_center()
@@ -172,7 +174,7 @@ impl KnoxApp {
             .child(controls)
     }
 
-    pub(in crate::ui) fn render_config_edit(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(in crate::ui) fn render_config_edit(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let edit = self.config_edit.as_ref().expect("config edit");
         let handle = self.config_focus.clone().expect("config focus");
         let key = match edit.target {
@@ -213,40 +215,18 @@ impl KnoxApp {
             }))
             .child(div().flex_1().child(Input::new(input_state).appearance(false)));
 
-        div()
-            .id("config-edit-backdrop")
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x05080fdc))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.config_edit = None;
-                    this.config_value_input = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .id("config-edit-dialog")
-                    .track_focus(&handle)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .w(px(440.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(6.))
-                    .overflow_hidden()
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(RULE))
+        modal(
+            "config-edit",
+            440.,
+            None,
+            &handle,
+            cx.listener(|this, _, _, cx| {
+                this.config_edit = None;
+                this.config_value_input = None;
+                cx.notify();
+            }),
+            move |dialog| {
+                dialog
                     .child(
                         div()
                             .flex()
@@ -322,7 +302,8 @@ impl KnoxApp {
                                     }))
                                     .child("Save"),
                             ),
-                    ),
-            )
+                    )
+            },
+        )
     }
 }

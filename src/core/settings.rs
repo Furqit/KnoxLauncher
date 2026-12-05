@@ -20,21 +20,8 @@ pub struct Settings {
 
 impl Settings {
     #[must_use]
-    pub fn load() -> Self {
-        let Some(path) = config_path() else {
-            return Self::default();
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        match serde_json::from_str(&text) {
-            Ok(settings) => settings,
-            Err(_) => {
-                let backup = path.with_extension("json.corrupt");
-                let _ = std::fs::rename(&path, backup);
-                Self::default()
-            }
-        }
+    pub fn load() -> (Self, Option<String>) {
+        config_path().map_or_else(|| (Self::default(), None), |path| read_settings(&path))
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -49,15 +36,37 @@ impl Settings {
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.game_dir.is_none()
-            && self.cache_dir.is_none()
-            && self.steamcmd.is_none()
-            && self.jvm_heap.is_none()
-            && self.launch_args.is_none()
-            && !self.debug
-            && !self.setup_done
-            && !self.minimize_on_launch
+    pub fn has_path_overrides(&self) -> bool {
+        self.game_dir.is_some() || self.cache_dir.is_some()
+    }
+}
+
+fn read_settings(path: &Path) -> (Settings, Option<String>) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return (Settings::default(), None);
+        }
+        Err(error) => {
+            return (
+                Settings::default(),
+                Some(format!("Could not read {}: {error}", path.display())),
+            );
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(settings) => (settings, None),
+        Err(error) => {
+            let note = format!("{} is damaged ({error})", path.display());
+            (Settings::default(), Some(keep_backup(path, "corrupt", note)))
+        }
+    }
+}
+
+fn keep_backup(path: &Path, tag: &str, note: String) -> String {
+    match crate::store::backup_copy(path, tag) {
+        Ok(backup) => format!("{note}; a copy is at {}", backup.display()),
+        Err(error) => format!("{note}; could not save a copy: {error}"),
     }
 }
 

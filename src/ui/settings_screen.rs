@@ -153,6 +153,8 @@ impl KnoxApp {
                                     sans(div(), 11.)
                                         .id("steamcmd-verify")
                                         .tag(|| "steamcmd-verify".to_string())
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Verify SteamCMD")
                                         .interactive()
                                         .flex_shrink_0()
                                         .px_3()
@@ -175,6 +177,8 @@ impl KnoxApp {
                                     sans(div(), 11.)
                                         .id("steamcmd-install")
                                         .tag(|| "steamcmd-install".to_string())
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Install SteamCMD")
                                         .interactive()
                                         .flex_shrink_0()
                                         .px_3()
@@ -400,6 +404,8 @@ impl KnoxApp {
                     sans(div(), 11.)
                         .id("rescan-all")
                         .tag(|| "rescan-all".to_string())
+                        .role(gpui_kit::Role::Button)
+                        .aria_label("Rescan all")
                         .interactive()
                         .flex_shrink_0()
                         .flex()
@@ -461,8 +467,8 @@ impl KnoxApp {
 
     pub(super) fn refresh_detection(&mut self) {
         self.steamcmd_path = crate::steamcmd::detect(&self.session.settings);
-        self.detected_loaders =
-            self.session.install.as_ref().map(crate::loaders::detect).unwrap_or_default();
+        self.session.refresh_loaders();
+        self.detected_loaders = self.session.loaders.clone();
     }
 
     pub(super) fn refresh_session_caches(&mut self) {
@@ -523,6 +529,8 @@ impl KnoxApp {
                     .child(
                         sans(div(), 11.)
                             .id(("folder-browse".into(), label))
+                            .role(gpui_kit::Role::Button)
+                            .aria_label(format!("Browse {label}"))
                             .interactive()
                             .flex_shrink_0()
                             .px_3()
@@ -543,6 +551,8 @@ impl KnoxApp {
                         el.child(
                             sans(div(), 11.)
                                 .id(("folder-open".into(), label))
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(format!("Open {label}"))
                                 .interactive()
                                 .flex_shrink_0()
                                 .px_3()
@@ -568,7 +578,7 @@ impl KnoxApp {
         cache: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        let overrides = !self.session.settings.is_empty();
+        let overrides = self.session.settings.has_path_overrides();
         let game_input = self.settings_game_input.as_ref().expect("settings game input");
         let cache_input = self.settings_cache_input.as_ref().expect("settings cache input");
         let mut rows = div().w_full().border_t_1().border_b_1().border_color(rgb(RULE));
@@ -596,11 +606,16 @@ impl KnoxApp {
                     sans(div(), 11.)
                         .id("reset-paths")
                         .tag(|| "reset-paths".to_string())
+                        .role(gpui_kit::Role::Button)
+                        .aria_label("Reset paths")
                         .interactive()
                         .text_color(rgb(ACCENT))
                         .hover(hover_text)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.apply_settings(crate::settings::Settings::default(), cx);
+                            let mut settings = this.session.settings.clone();
+                            settings.game_dir = None;
+                            settings.cache_dir = None;
+                            this.apply_settings(settings, cx);
                             this.flash("Paths reset to detected folders", cx);
                         }))
                         .child("Reset to detected folders"),
@@ -624,8 +639,7 @@ impl KnoxApp {
             self.flash("Folder picker closed", cx);
             return;
         };
-        let Some(game_dir) = crate::install::find_game_dir(&picked, self.session.env.platform)
-        else {
+        let Some(game_dir) = crate::install::find_game_dir(&picked) else {
             self.warn("No Project Zomboid install in that folder", cx);
             return;
         };
@@ -680,8 +694,7 @@ impl KnoxApp {
             }
             settings.cache_dir = Some(crate::settings::resolve_dir(&path));
         } else {
-            let Some(game_dir) = crate::install::find_game_dir(&path, self.session.env.platform)
-            else {
+            let Some(game_dir) = crate::install::find_game_dir(&path) else {
                 self.warn("No Project Zomboid install in that folder", cx);
                 return;
             };
