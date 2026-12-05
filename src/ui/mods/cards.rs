@@ -25,14 +25,18 @@ impl KnoxApp {
                 self.session.list.as_ref().is_some_and(|list| value + 1 < list.mods.len())
             });
         let preview = self.mod_covers.get(&item.id).cloned();
-        let has_update =
-            item.workshop_id.is_some_and(|id| self.mod_updates.contains(&id.to_string()));
+        let workshop_id = self.mod_workshop_id(item);
+        let has_update = workshop_id.is_some_and(|id| self.mod_updates.contains(&id.to_string()));
+        let author = workshop_id
+            .and_then(|id| self.mod_creators.get(&id.to_string()).cloned())
+            .or_else(|| item.author.clone())
+            .unwrap_or_else(|| "Unknown author".to_owned());
         let has_config = self
             .config_mods
             .as_ref()
             .is_some_and(|settings| settings.options.iter().any(|option| option.mod_id == item.id));
         let config_id = id.clone();
-        let mut cover = card_cover(preview, &item.name, 40., 0x78162466, false);
+        let mut cover = card_cover(preview, &item.name, 40., 0x78162466);
         cover = cover.child(
             div()
                 .absolute()
@@ -74,7 +78,7 @@ impl KnoxApp {
         );
         cover = cover.child(badges);
         if let Some(subscribers) =
-            item.workshop_id.and_then(|id| self.mod_subscribers.get(&id.to_string()).copied())
+            workshop_id.and_then(|id| self.mod_subscribers.get(&id.to_string()).copied())
         {
             cover = cover.child(
                 div()
@@ -216,10 +220,11 @@ impl KnoxApp {
                                     )
                                 }),
                         )
-                        .child(sans(div().truncate(), 10.).text_color(rgb(MUTED)).child(format!(
-                            "by {}",
-                            item.author.as_deref().unwrap_or("Unknown author")
-                        ))),
+                        .child(
+                            sans(div().truncate(), 10.)
+                                .text_color(rgb(MUTED))
+                                .child(format!("by {author}")),
+                        ),
                 ),
             )
             .child(

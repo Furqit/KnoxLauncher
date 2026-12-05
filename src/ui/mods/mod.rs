@@ -4,6 +4,75 @@ mod filters;
 use super::*;
 
 impl KnoxApp {
+    pub(in crate::ui) fn mod_workshop_id(&self, item: &InstalledMod) -> Option<u64> {
+        item.workshop_id.or_else(|| self.mod_matched.get(&item.id).copied())
+    }
+
+    pub(in crate::ui) fn start_mod_matching(&mut self, cx: &mut Context<Self>) {
+        if self.mod_matches_checked {
+            return;
+        }
+        self.mod_matches_checked = true;
+        if !self.mod_matches_loaded {
+            self.mod_matched = workshop::load_mod_matches();
+            self.mod_matches_loaded = true;
+            self.refresh_mod_caches();
+        }
+        let pending: Vec<(String, String)> = self
+            .session
+            .mods
+            .iter()
+            .filter(|item| item.workshop_id.is_none() && !self.mod_matched.contains_key(&item.id))
+            .filter_map(|item| {
+                let name = item.name.trim();
+                (!name.is_empty()).then(|| (item.id.clone(), name.to_owned()))
+            })
+            .take(10)
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let matches = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut found = Vec::new();
+                    for (id, name) in pending {
+                        let Ok((items, _)) =
+                            workshop::browse(&name, workshop::Sort::Popular, 1, &[], None)
+                        else {
+                            continue;
+                        };
+                        let target = normalize_mod_title(&name);
+                        if let Some(item) = items
+                            .into_iter()
+                            .find(|item| normalize_mod_title(&item.title) == target)
+                            && let Ok(workshop_id) = item.id.parse::<u64>()
+                        {
+                            found.push((id, workshop_id));
+                        }
+                    }
+                    found
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if matches.is_empty() {
+                    return;
+                }
+                for (id, workshop_id) in matches {
+                    this.mod_matched.insert(id, workshop_id);
+                }
+                workshop::save_mod_matches(&this.mod_matched);
+                this.mod_updates_checked = false;
+                this.mod_updates_failed = false;
+                this.refresh_mod_caches();
+                this.refresh_mod_updates(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::ui) fn refresh_mod_updates(&mut self, cx: &mut Context<Self>) {
         if self.mod_updates_checked || self.mod_updates_failed {
             return;
@@ -13,7 +82,7 @@ impl KnoxApp {
             .session
             .mods
             .iter()
-            .filter_map(|item| item.workshop_id.map(|id| id.to_string()))
+            .filter_map(|item| self.mod_workshop_id(item).map(|id| id.to_string()))
             .collect();
         if ids.is_empty() {
             self.mod_updates.clear();
@@ -34,14 +103,89 @@ impl KnoxApp {
                         this.mod_updates.clear();
                         this.mod_subscribers.clear();
                         this.mod_tags.clear();
+                        this.mod_creators.clear();
+                        this.mod_workshop_details.clear();
                         let times = workshop::installed_times();
+                        let previews = items.clone();
+                        let mut pending_creators: Vec<(String, String)> = Vec::new();
                         for item in items {
                             if this.workshop_updated(&item, &times) {
                                 this.mod_updates.insert(item.id.clone());
                             }
                             this.mod_subscribers.insert(item.id.clone(), item.subscriptions);
                             this.mod_tags.insert(item.id.clone(), item.tags.clone());
+                            let creator = item.creator_name.clone().filter(|name| !name.is_empty());
+                            if creator.is_none() && !item.creator.is_empty() {
+                                pending_creators.push((item.id.clone(), item.creator.clone()));
+                            }
+                            this.mod_creators.insert(
+                                item.id.clone(),
+                                creator.unwrap_or_else(|| item.creator.clone()),
+                            );
+                            this.mod_workshop_details.insert(item.id.clone(), item.clone());
                         }
+                        if !pending_creators.is_empty() {
+                            let pending_for_lookup = pending_creators.clone();
+                            cx.spawn(async move |this, cx| {
+                                let names = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        let mut ids: Vec<String> = pending_for_lookup
+                                            .iter()
+                                            .map(|(_, id)| id.clone())
+                                            .collect();
+                                        ids.sort();
+                                        ids.dedup();
+                                        let mut names = Vec::new();
+                                        for chunk in ids.chunks(6) {
+                                            std::thread::scope(|scope| {
+                                                let handles: Vec<_> = chunk
+                                                    .iter()
+                                                    .map(|id| {
+                                                        let id = id.clone();
+                                                        scope.spawn(move || {
+                                                            let name = workshop::creator_name(&id);
+                                                            (id, name)
+                                                        })
+                                                    })
+                                                    .collect();
+                                                for handle in handles {
+                                                    if let Ok(pair) = handle.join() {
+                                                        names.push(pair);
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        names
+                                    })
+                                    .await;
+                                let _ = this.update(cx, |this, cx| {
+                                    let mut changed = false;
+                                    for (workshop_id, creator_id) in pending_creators {
+                                        if let Some((_, Some(name))) =
+                                            names.iter().find(|(id, _)| id == &creator_id)
+                                        {
+                                            this.mod_creators.insert(workshop_id, name.clone());
+                                            changed = true;
+                                        }
+                                    }
+                                    if changed {
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .spawn(async move { workshop::download_previews(&previews) })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.refresh_mod_caches();
+                                cx.notify();
+                            });
+                        })
+                        .detach();
                         cx.notify();
                     }
                     Err(_) => {
@@ -98,8 +242,8 @@ impl KnoxApp {
             )
             .to_lowercase();
             self.mod_search.insert(item.id.clone(), search);
-            let cover = item
-                .workshop_id
+            let cover = self
+                .mod_workshop_id(item)
                 .and_then(|workshop| workshop::preview_path(&workshop.to_string()))
                 .filter(|path| path.is_file())
                 .or_else(|| poster_of(item));
@@ -669,4 +813,8 @@ impl KnoxApp {
             Err(error) => self.fail("Could not disable selected mods", &error, cx),
         }
     }
+}
+
+fn normalize_mod_title(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }

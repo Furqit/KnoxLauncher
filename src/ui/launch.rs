@@ -59,6 +59,53 @@ impl KnoxApp {
         let dir = self.session.mods.iter().find(|item| item.id == id).map(|item| item.dir.clone());
         self.detail_disk = Some((id.clone(), None));
         self.detail = Some(id.clone());
+        self.mod_images.clear();
+        let workshop_id = self
+            .session
+            .mods
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| self.mod_workshop_id(item));
+        if let Some(workshop_id) = workshop_id {
+            let urls = self
+                .mod_workshop_details
+                .get(&workshop_id.to_string())
+                .map(|detail| workshop_body::image_urls(&detail.description))
+                .unwrap_or_default();
+            for url in &urls {
+                if let Some(path) = workshop::description_image_path(url)
+                    && workshop::preview_ready(&path)
+                {
+                    self.mod_images.insert(url.clone(), path);
+                }
+            }
+            if !urls.is_empty() {
+                let detail_id = id.clone();
+                cx.spawn(async move |this, cx| {
+                    for chunk in urls.chunks(8) {
+                        let batch = chunk.to_vec();
+                        let work = batch.clone();
+                        cx.background_executor()
+                            .spawn(async move { workshop::download_description_images(&work) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.detail.as_deref() != Some(detail_id.as_str()) {
+                                return;
+                            }
+                            for url in &batch {
+                                if let Some(path) = workshop::description_image_path(url)
+                                    && workshop::preview_ready(&path)
+                                {
+                                    this.mod_images.insert(url.clone(), path);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
         cx.notify();
         if let Some(dir) = dir {
             cx.spawn(async move |this, cx| {
@@ -89,15 +136,18 @@ impl KnoxApp {
             .list
             .as_ref()
             .and_then(|list| list.mods.iter().position(|id| id == &item.id));
-        let author = item.author.clone().unwrap_or_else(|| "unknown".to_owned());
+        let workshop = self.mod_workshop_id(item);
+        let author = workshop
+            .and_then(|id| self.mod_creators.get(&id.to_string()).cloned())
+            .or_else(|| item.author.clone())
+            .unwrap_or_else(|| "unknown".to_owned());
         let folder = item.dir.display().to_string();
         let open_folder = item.dir.clone();
-        let workshop_link = item.workshop_id;
+        let workshop_link = workshop;
         let remove_dir = item.dir.clone();
         let remove_key = workshop_link.map_or_else(|| item.id.clone(), |id| id.to_string());
         let remove_name = if item.name.is_empty() { item.id.clone() } else { item.name.clone() };
-        let preview = item
-            .workshop_id
+        let preview = workshop
             .and_then(|workshop| workshop::preview_path(&workshop.to_string()))
             .filter(|path| path.is_file())
             .or_else(|| poster_of(item));
@@ -165,29 +215,37 @@ impl KnoxApp {
                     item.loader == self.session.loader,
                 ),
             );
-        for id in &item.requires {
-            let (label, status, ready) =
-                self.session.mods.iter().find(|mod_item| &mod_item.id == id).map_or_else(
-                    || (id.clone(), "Missing".to_owned(), false),
-                    |mod_item| {
-                        let ready = is_enabled(self.session.list.as_ref(), &mod_item.id);
-                        let status = if ready {
-                            order_of(self.session.list.as_ref(), &mod_item.id).map_or_else(
-                                || "Enabled".to_owned(),
-                                |index| format!("Loaded #{:03}", index + 1),
-                            )
-                        } else {
-                            "Disabled".to_owned()
-                        };
-                        (format!("{} ({id})", mod_item.name), status, ready)
-                    },
-                );
-            let target = id.clone();
-            let known = self.session.mods.iter().any(|entry| &entry.id == id);
+        for requirement in
+            item.requires.iter().filter(|id| !crate::loaders::is_loader_requirement(id))
+        {
+            let found =
+                self.session.mods.iter().find(|entry| &entry.id == requirement).or_else(|| {
+                    self.session.mods.iter().find(|entry| {
+                        entry
+                            .workshop_id
+                            .is_some_and(|workshop| workshop.to_string() == *requirement)
+                    })
+                });
+            let (label, status, ready) = found.map_or_else(
+                || (requirement.clone(), "Missing".to_owned(), false),
+                |mod_item| {
+                    let ready = is_enabled(self.session.list.as_ref(), &mod_item.id);
+                    let status = if ready {
+                        order_of(self.session.list.as_ref(), &mod_item.id).map_or_else(
+                            || "Enabled".to_owned(),
+                            |index| format!("Loaded #{:03}", index + 1),
+                        )
+                    } else {
+                        "Disabled".to_owned()
+                    };
+                    (format!("{} ({})", mod_item.name, mod_item.id), status, ready)
+                },
+            );
+            let target = found.map(|mod_item| mod_item.id.clone());
             let row = dependency_row(&label, status, ready);
-            rows = rows.child(if known {
+            rows = rows.child(if let Some(target) = target {
                 div()
-                    .id(("dependency".into(), id.clone()))
+                    .id(("dependency".into(), target.clone()))
                     .interactive()
                     .hover(hover_surface)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -283,7 +341,9 @@ impl KnoxApp {
         }
 
         let mut deps = None;
-        if item.requires.len() + item.incompatible.len() > 0 {
+        if item.requires.iter().any(|id| !crate::loaders::is_loader_requirement(id))
+            || !item.incompatible.is_empty()
+        {
             deps = Some(
                 div()
                     .flex()
@@ -304,6 +364,27 @@ impl KnoxApp {
             .clone()
             .filter(|text| !text.trim().is_empty())
             .unwrap_or_else(|| "No description provided.".to_owned());
+        let description_view = workshop
+            .and_then(|id| self.mod_workshop_details.get(&id.to_string()))
+            .filter(|detail| !detail.description.trim().is_empty())
+            .map_or_else(
+                || {
+                    div()
+                        .child(sans(div(), 13.).text_color(rgb(MUTED)).child(description))
+                        .into_any_element()
+                },
+                |detail| {
+                    let blocks = workshop_body::blocks(&detail.description);
+                    let entity = cx.entity();
+                    workshop_body::view(
+                        &blocks,
+                        &self.mod_images,
+                        self.workshop_link_hover.as_ref(),
+                        &entity,
+                    )
+                    .into_any_element()
+                },
+            );
 
         let left = div()
             .id("mod-detail-left")
@@ -384,7 +465,7 @@ impl KnoxApp {
                     .overflow_y_scroll()
                     .px_6()
                     .py_5()
-                    .child(sans(div(), 13.).text_color(rgb(MUTED)).child(description)),
+                    .child(description_view),
             );
 
         let focus = self.dialog_focus.clone().expect("dialog focus");
