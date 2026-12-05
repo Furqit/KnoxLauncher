@@ -69,6 +69,9 @@ impl KnoxApp {
     }
 
     pub(super) fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.profile_dialog.is_some() && self.dialog_focus.is_none() {
+            self.dialog_focus = Some(cx.focus_handle());
+        }
         self.ensure_profile_input(window, cx);
         if !self.setup_started {
             self.start_setup_detection(cx);
@@ -409,7 +412,7 @@ impl KnoxApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.import_profiles(cx);
                                         }))
-                                        .child("Import save"),
+                                        .child("Import profile"),
                                 )
                                 .child(
                                     sans(div(), 11.)
