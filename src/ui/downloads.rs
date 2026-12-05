@@ -466,31 +466,13 @@ impl KnoxApp {
                         )
                     }),
             )
-            .child(
-                div()
-                    .id("download-close")
-                    .tag(|| "download-close".to_string())
-                    .role(gpui_kit::Role::Button)
-                    .aria_label("Close")
-                    .interactive()
-                    .absolute()
-                    .top_3()
-                    .right_3()
-                    .w(px(28.))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .bg(rgba(0x060709e6))
-                    .text_color(rgb(TEXT))
-                    .hover(|el| el.bg(rgb(CARD_2)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.download_open = false;
-                        cx.notify();
-                    }))
-                    .child(icon(div(), 16.).child("close")),
-            );
+            .child(div().absolute().top_4().right_4().child(close_button(
+                "download-close",
+                cx.listener(|this, _, _, cx| {
+                    this.download_open = false;
+                    cx.notify();
+                }),
+            )));
 
         let byline = found.as_ref().map(|item| {
             let build = item

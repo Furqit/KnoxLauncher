@@ -136,6 +136,7 @@ pub(super) fn close_button(
         .interactive()
         .w(px(28.))
         .h(px(28.))
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()

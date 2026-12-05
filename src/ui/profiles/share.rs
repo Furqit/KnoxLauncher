@@ -275,32 +275,33 @@ impl KnoxApp {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .px_6()
+                            .flex_col()
+                            .gap_2()
+                            .pl_6()
+                            .pr_4()
                             .py_4()
                             .border_b_1()
                             .border_color(rgb(RULE))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap_1()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
                                     .child(
                                         sans(div(), 18.)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT))
                                             .child(title),
                                     )
-                                    .child(sans(div(), 11.).text_color(rgb(MUTED)).child(hint)),
+                                    .child(close_button(
+                                        "profile-share-close",
+                                        cx.listener(|this, _, _, cx| {
+                                            this.close_profile_share(cx);
+                                        }),
+                                    )),
                             )
-                            .child(close_button(
-                                "profile-share-close",
-                                cx.listener(|this, _, _, cx| {
-                                    this.close_profile_share(cx);
-                                }),
-                            )),
+                            .child(sans(div(), 11.).text_color(rgb(MUTED)).child(hint)),
                     )
                     .child(div().p_6().child(body))
                     .child(footer),
