@@ -8,7 +8,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
-pub const PUBLIC_KEY_HEX: &str = "aa5b6c92e85e4b2263c3469cc9891bbfa497e6722811d321087e1bb30e423601";
+pub const PUBLIC_KEY_HEX: &str = "cf3440044d876148a5e78af94e448a630b28dc6e0184eaa990899ba422c60531";
 const FALLBACK_REPO: &str = "Furqit/KnoxLauncher";
 const HELPER_FLAG: &str = "--knox-update-apply";
 
