@@ -9,6 +9,7 @@ pub mod mods;
 pub mod profile;
 pub mod profiles;
 pub mod settings;
+pub mod share;
 pub mod store;
 pub mod targets;
 pub mod validate;

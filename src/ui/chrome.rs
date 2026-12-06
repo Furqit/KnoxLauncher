@@ -316,7 +316,7 @@ impl KnoxApp {
         id: &str,
         local: Option<PathBuf>,
     ) -> Result<(), String> {
-        if local.is_none() && !id.bytes().all(|value| value.is_ascii_digit()) {
+        if local.is_none() && !crate::model::is_workshop_id(id) {
             return Err("invalid Workshop item id".to_owned());
         }
         if crate::store::game_running() {
@@ -328,7 +328,7 @@ impl KnoxApp {
             self.refresh_session_caches();
             return Ok(());
         }
-        if local.is_none() && self.steam_install_ready() {
+        let reload = if local.is_none() && self.steam_install_ready() {
             let lib_dir =
                 self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
             let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -338,15 +338,20 @@ impl KnoxApp {
                 let _ = std::fs::remove_dir_all(path);
             }
             self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
-            self.refresh_session_caches();
-            self.session.reload().map_err(|error| error.to_string())
+            true
         } else if let Some(dir) = local {
             std::fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
             self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
-            self.session.reload().map_err(|error| error.to_string())
+            true
         } else {
-            self.session.remove_workshop_item(id).map_err(|error| error.to_string())
+            self.session.remove_workshop_item(id).map_err(|error| error.to_string())?;
+            false
+        };
+        if reload {
+            self.session.reload().map_err(|error| error.to_string())?;
         }
+        self.refresh_session_caches();
+        Ok(())
     }
 
     pub(in crate::ui) fn steam_install_ready(&self) -> bool {

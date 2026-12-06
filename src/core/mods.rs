@@ -22,6 +22,13 @@ pub struct InstalledMod {
     pub version: Option<String>,
 }
 
+impl InstalledMod {
+    #[must_use]
+    pub fn workshop_matches(&self, id: &str) -> bool {
+        self.workshop_id.is_some_and(|workshop| workshop.to_string() == id)
+    }
+}
+
 #[must_use]
 pub fn discover(install: &Install) -> Vec<InstalledMod> {
     let mut mods = Vec::new();

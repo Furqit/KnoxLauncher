@@ -53,6 +53,10 @@ impl KnoxApp {
         self.start_download_with(id, title, DownloadPurpose::Mod, cx);
     }
 
+    pub(super) fn start_workshop_download(&mut self, id: String, cx: &mut Context<Self>) {
+        self.start_download(id.clone(), format!("Workshop {id}"), cx);
+    }
+
     pub(super) fn install_loader(&mut self, kind: LoaderKind, cx: &mut Context<Self>) {
         let Some(spec) = crate::loaders::install_spec(kind) else {
             return;
@@ -92,7 +96,7 @@ impl KnoxApp {
         purpose: DownloadPurpose,
         cx: &mut Context<Self>,
     ) {
-        if !id.bytes().all(|value| value.is_ascii_digit()) {
+        if !crate::model::is_workshop_id(&id) {
             self.show_toast(ToastKind::Error, "Invalid Workshop item id", cx);
             return;
         }
@@ -100,22 +104,21 @@ impl KnoxApp {
             self.warn("Close Project Zomboid before installing or updating mods", cx);
             return;
         }
-        if self.download.as_ref().is_some_and(|download| {
-            download.id == id && download.purpose == purpose && download.error.is_none()
-        }) || self
-            .download_queue
-            .iter()
-            .any(|(queued, _, queued_purpose)| queued == &id && *queued_purpose == purpose)
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|download| download.id == id && download.purpose == purpose)
+            || self
+                .download_queue
+                .iter()
+                .any(|(queued, _, queued_purpose)| queued == &id && *queued_purpose == purpose)
         {
             return;
         }
         self.browse_open = None;
         self.detail = None;
-        if let Some(active) = self.download.as_ref()
-            && active.error.is_none()
-        {
-            self.download_queue.push((id, title, purpose));
-            self.message(format!("Queued behind {}", active.title), cx);
+        if self.download.is_some() {
+            self.download_queue.push_back((id, title, purpose));
             return;
         }
         let steam_ready = self.steam_install_ready();
@@ -172,7 +175,6 @@ impl KnoxApp {
             paused: paused.clone(),
             paused_ui: false,
             pausable: !use_steam && !direct_leaf && !cfg!(windows),
-            error: None,
         });
         self.downloads_open = true;
         cx.notify();
@@ -348,7 +350,6 @@ impl KnoxApp {
                             download.done,
                             download.total,
                             download.stage.clone(),
-                            download.error.clone(),
                         )
                     });
                     this.tick_download(seq, done, total, stage);
@@ -361,7 +362,6 @@ impl KnoxApp {
                             download.done,
                             download.total,
                             download.stage.clone(),
-                            download.error.clone(),
                         )
                     });
                     if before != after || is_finished {
@@ -517,7 +517,7 @@ impl KnoxApp {
                     DownloadPurpose::Mod => {
                         match self.session.reload() {
                             Ok(()) => {
-                                ids = this_installed(self, &result.path, &id, cx);
+                                ids = this_installed(self, &result.path, &id);
                                 self.refresh_session_caches();
                                 dependencies = result.required;
                             }
@@ -578,15 +578,14 @@ impl KnoxApp {
                 if dependency == id {
                     continue;
                 }
-                let installed = self.session.mods.iter().any(|item| {
-                    item.workshop_id.is_some_and(|workshop| workshop.to_string() == dependency)
-                });
+                let installed =
+                    self.session.mods.iter().any(|item| item.workshop_matches(&dependency));
                 if installed
                     || self.download_queue.iter().any(|(queued, _, _)| queued == &dependency)
                 {
                     continue;
                 }
-                self.download_queue.push((
+                self.download_queue.push_back((
                     dependency.clone(),
                     format!("Required item {dependency}"),
                     DownloadPurpose::Mod,
@@ -594,14 +593,14 @@ impl KnoxApp {
             }
         }
         self.start_queued_download(cx);
+        self.resolve_profile_download(cx);
     }
 
     fn start_queued_download(&mut self, cx: &mut Context<Self>) {
-        if self.download.as_ref().is_some_and(|download| download.error.is_none()) {
+        if self.download.is_some() {
             return;
         }
-        if let Some((next_id, next_title, next_purpose)) = self.download_queue.first().cloned() {
-            self.download_queue.remove(0);
+        if let Some((next_id, next_title, next_purpose)) = self.download_queue.pop_front() {
             self.start_download_with(next_id, next_title, next_purpose, cx);
         }
     }

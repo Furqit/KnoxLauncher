@@ -270,6 +270,13 @@ pub(super) struct ProfileShare {
     error: Option<String>,
 }
 
+#[derive(Clone)]
+pub(super) struct ProfileDownload {
+    pub(super) profile_id: String,
+    pub(super) name: String,
+    pub(super) share: crate::profiles::SharedProfile,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DownloadPurpose {
     Mod,
@@ -291,7 +298,6 @@ pub struct DownloadUi {
     paused: Arc<AtomicBool>,
     paused_ui: bool,
     pausable: bool,
-    error: Option<String>,
 }
 
 pub enum UpdateUi {
@@ -349,7 +355,7 @@ pub struct KnoxApp {
     blocked_fade_seq: u64,
     issues_expanded: std::collections::HashSet<String>,
     download: Option<DownloadUi>,
-    download_queue: Vec<(String, String, DownloadPurpose)>,
+    download_queue: std::collections::VecDeque<(String, String, DownloadPurpose)>,
     download_done: Vec<(String, String, bool)>,
     download_seq: u64,
     downloads_open: bool,
@@ -363,6 +369,8 @@ pub struct KnoxApp {
     profile_input: Option<gpui_kit::Entity<InputState>>,
     profile_share: Option<ProfileShare>,
     profile_share_input: Option<gpui_kit::Entity<TextareaState>>,
+    profile_download: Option<ProfileDownload>,
+    profile_download_resumed: bool,
     settings_game_input: Option<gpui_kit::Entity<InputState>>,
     settings_cache_input: Option<gpui_kit::Entity<InputState>>,
     filters_open: bool,

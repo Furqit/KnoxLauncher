@@ -483,58 +483,6 @@ impl Session {
         Ok(())
     }
 
-    pub fn import_game_profiles(&mut self) -> Result<usize, AppError> {
-        let install = self.install.as_ref().ok_or(AppError::NoInstall)?;
-        let directory = install.cache_dir.join("mods");
-        let entries = std::fs::read_dir(&directory)
-            .map_err(|source| AppError::Io { path: directory.clone(), source })?;
-        let mut added = 0;
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            let is_text = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
-            if !is_text {
-                continue;
-            }
-            let Some(stem) = path.file_stem().map(|stem| stem.to_string_lossy().into_owned())
-            else {
-                continue;
-            };
-            if stem.eq_ignore_ascii_case("default") || stem.to_lowercase().starts_with("reset") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(list) = activefile::parse(&text) else {
-                continue;
-            };
-            if list.mods.is_empty() {
-                continue;
-            }
-            let id = format!("game-{stem}");
-            if self.profiles.iter().any(|profile| profile.id == id) {
-                continue;
-            }
-            let loader = infer_loader(&list, &self.mods);
-            let name = stem.replace(['_', '-'], " ");
-            let workshop_ids = self.workshop_ids_for(&list.mods);
-            self.profiles.push(crate::profiles::ModProfile {
-                id,
-                name,
-                loader,
-                mods: list.mods,
-                workshop_ids,
-                last_used: None,
-                description: None,
-            });
-            added += 1;
-        }
-        if added > 0 {
-            self.persist_profiles()?;
-        }
-        Ok(added)
-    }
-
     pub fn import_shared_profile(
         &mut self,
         mut profile: crate::profiles::ModProfile,
@@ -553,6 +501,20 @@ impl Session {
         Ok(id)
     }
 
+    pub fn apply_shared_profile(
+        &mut self,
+        id: &str,
+        mods: Vec<String>,
+        workshop_ids: Vec<String>,
+    ) -> Result<(), AppError> {
+        let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) else {
+            return Err(AppError::NoTarget);
+        };
+        profile.mods = mods;
+        profile.workshop_ids = workshop_ids;
+        self.persist_profiles()
+    }
+
     #[must_use]
     pub fn active_profile(&self) -> Option<&crate::profiles::ModProfile> {
         let id = self.active_profile.as_ref()?;
@@ -563,9 +525,7 @@ impl Session {
     pub fn installed_id_for(&self, id: &str) -> Option<String> {
         self.mods
             .iter()
-            .find(|item| {
-                item.id == id || item.workshop_id.is_some_and(|workshop| workshop.to_string() == id)
-            })
+            .find(|item| item.id == id || item.workshop_matches(id))
             .map(|item| item.id.clone())
     }
 
@@ -683,12 +643,6 @@ impl Session {
     }
 
     pub fn forget_mod_everywhere(&mut self, id: &str) -> Result<(), AppError> {
-        let workshop_id = self
-            .mods
-            .iter()
-            .find(|item| item.id == id)
-            .and_then(|item| item.workshop_id)
-            .map(|workshop| workshop.to_string());
         let in_list =
             self.list.as_ref().is_some_and(|list| list.mods.iter().any(|entry| entry == id));
         if in_list {
@@ -698,9 +652,6 @@ impl Session {
         }
         for profile in &mut self.profiles {
             profile.mods.retain(|entry| entry != id);
-            if let Some(workshop) = workshop_id.as_ref() {
-                profile.workshop_ids.retain(|entry| entry != workshop);
-            }
         }
         self.persist_profiles()
     }
@@ -738,14 +689,7 @@ impl Session {
     fn synced_workshop_ids(&self, mods: &[String], previous: &[String]) -> Vec<String> {
         let mut ids = self.workshop_ids_for(mods);
         for old in previous {
-            if ids.contains(old) {
-                continue;
-            }
-            let installed = self
-                .mods
-                .iter()
-                .any(|item| item.workshop_id.is_some_and(|workshop| workshop.to_string() == *old));
-            if !installed {
+            if !ids.contains(old) {
                 ids.push(old.clone());
             }
         }

@@ -273,8 +273,8 @@ fn external_edits_should_be_overwritten_and_recoverable() {
 }
 
 #[test]
-fn deleting_mod_files_should_remove_the_id_from_every_profile() {
-    if !child_process("deleting_mod_files_should_remove_the_id_from_every_profile") {
+fn deleting_mod_files_should_keep_the_workshop_id_for_reinstall() {
+    if !child_process("deleting_mod_files_should_keep_the_workshop_id_for_reinstall") {
         return;
     }
     let root = child_root();
@@ -305,7 +305,7 @@ fn deleting_mod_files_should_remove_the_id_from_every_profile() {
     session.forget_mod_everywhere("Gone").expect("forget the deleted mod");
 
     assert!(session.profiles.iter().all(|entry| !entry.mods.iter().any(|id| id == "Gone")));
-    assert!(session.profiles.iter().all(|entry| !entry.workshop_ids.iter().any(|id| id == "42")));
+    assert!(session.profiles.iter().all(|entry| entry.workshop_ids.iter().any(|id| id == "42")));
     let text = fs::read_to_string(&path).expect("read list");
     assert!(!text.contains("mod = Gone,"));
     assert!(text.contains("mod = Keep,"));

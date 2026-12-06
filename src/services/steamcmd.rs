@@ -324,7 +324,7 @@ pub fn download_item_with(
     paused: &Arc<AtomicBool>,
     replace_existing: bool,
 ) -> Result<PathBuf, SteamcmdError> {
-    if !id.chars().all(|c| c.is_ascii_digit()) {
+    if !crate::model::is_workshop_id(id) {
         return Err(SteamcmdError::Run("invalid id".to_owned()));
     }
     let mut child = platform::hidden_command(steamcmd)
@@ -469,7 +469,7 @@ pub fn steam_manages(library: &Path, id: &str) -> bool {
 }
 
 pub fn remove_item(library: &Path, id: &str) -> Result<(), SteamcmdError> {
-    if !id.chars().all(|c| c.is_ascii_digit()) {
+    if !crate::model::is_workshop_id(id) {
         return Err(SteamcmdError::Run("invalid id".to_owned()));
     }
     if steam_manages(library, id) {

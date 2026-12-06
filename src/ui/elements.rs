@@ -289,7 +289,7 @@ pub(super) fn action_button(
     primary: bool,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    let key = format!("action:{label}");
+    let key = format!("action:{id}");
     div()
         .id(("action".into(), id))
         .tag(move || key)

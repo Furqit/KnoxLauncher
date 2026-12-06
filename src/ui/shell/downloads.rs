@@ -10,6 +10,7 @@ impl KnoxApp {
         let mut panel = div()
             .id("downloads-popover")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
             .rounded(px(6.))
@@ -65,6 +66,74 @@ impl KnoxApp {
                         )
                     }),
             );
+
+        if let Some(profile) = self.profile_download.as_ref() {
+            let total = profile.share.workshop_ids.len();
+            let mut done = 0;
+            for id in &profile.share.workshop_ids {
+                if self.session.mods.iter().any(|item| item.workshop_matches(id)) {
+                    done += 1;
+                }
+            }
+            let pct = if total == 0 { 1.0 } else { done as f32 / total as f32 };
+            let waiting = done < total;
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(rgb(RULE))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        sans(div().truncate(), 12.)
+                                            .text_color(rgb(TEXT))
+                                            .child(format!("Importing {}", profile.name)),
+                                    )
+                                    .child(
+                                        mono(div(), 9.)
+                                            .text_color(rgb(MUTED))
+                                            .child(format!("{done} / {total} Workshop items")),
+                                    ),
+                            )
+                            .child(if waiting {
+                                spinner("profile-download-spinner", 16., ACCENT)
+                            } else {
+                                icon(div(), 16.)
+                                    .text_color(rgb(SAFE))
+                                    .child("check_circle")
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .h(px(6.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(rgb(HOVER))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui_kit::relative(pct))
+                                    .rounded_full()
+                                    .bg(rgb(if waiting { BLUE } else { SAFE })),
+                            ),
+                    ),
+            );
+        }
 
         if self.steamcmd_installing {
             let pct = self.steamcmd_progress.clamp(0.0, 1.0);

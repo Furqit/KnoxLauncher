@@ -3,6 +3,12 @@ use super::*;
 impl Render for KnoxApp {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if !self.profile_download_resumed {
+            self.profile_download_resumed = true;
+            if self.profile_download.is_some() {
+                self.resume_profile_download(cx);
+            }
+        }
         self.sync_session_derived();
         if !self.discovery_started {
             self.discovery_started = true;
@@ -293,9 +299,10 @@ impl Render for KnoxApp {
             cx,
             |this, cx| this.render_downloads_popover(cx),
         ) {
+            let bottom = if self.toast.is_some() { 132. } else { 36. };
             root = root.child(
                 deferred(
-                    div().absolute().right(px(16.)).bottom(px(36.)).w(px(380.)).child(popover),
+                    div().absolute().right(px(16.)).bottom(px(bottom)).w(px(380.)).child(popover),
                 )
                 .with_priority(1),
             );

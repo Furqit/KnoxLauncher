@@ -103,124 +103,43 @@ pub fn new_id() -> String {
     format!("p{millis}-{suffix}")
 }
 
-const SHARE_MAGIC: &[u8; 4] = b"KNOX";
-const SHARE_VERSION: u8 = 1;
+pub use crate::core::share::{ShareEntry, SharedProfile};
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct SharePayload {
-    #[serde(rename = "n")]
-    name: String,
-    #[serde(rename = "l")]
-    loader: LoaderKind,
-    #[serde(rename = "m")]
-    mods: Vec<String>,
-    #[serde(default, rename = "w")]
-    workshop_ids: Vec<String>,
+pub fn encode_share(
+    profile: &ModProfile,
+    installed: &[crate::mods::InstalledMod],
+) -> io::Result<String> {
+    crate::core::share::encode(profile, installed)
 }
 
-pub fn encode_share(profile: &ModProfile) -> io::Result<String> {
-    use std::io::Write as _;
-    let payload = SharePayload {
-        name: profile.name.clone(),
-        loader: profile.loader,
-        mods: profile.mods.clone(),
-        workshop_ids: profile.workshop_ids.clone(),
-    };
-    let json = serde_json::to_vec(&payload).map_err(io::Error::other)?;
-    let mut raw = Vec::with_capacity(SHARE_MAGIC.len() + 1 + json.len());
-    raw.extend_from_slice(SHARE_MAGIC);
-    raw.push(SHARE_VERSION);
-    raw.extend_from_slice(&json);
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-    encoder.write_all(&raw)?;
-    let packed = encoder.finish()?;
-    use base64::Engine as _;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(packed))
+pub fn resolve_share(
+    shared: &SharedProfile,
+    installed: &[crate::mods::InstalledMod],
+) -> io::Result<Vec<String>> {
+    crate::core::share::resolve(shared, installed)
 }
 
-fn valid_mod_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-}
-
-fn valid_workshop_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn dedupe(ids: Vec<String>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-}
-
-fn decode_packed(code: &str) -> io::Result<ModProfile> {
-    use base64::Engine as _;
-    let compact: String = code.chars().filter(|ch| !ch.is_whitespace()).collect();
-    let packed = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(&compact)
-        .map_err(io::Error::other)?;
-    let mut reader =
-        std::io::Read::take(flate2::read::ZlibDecoder::new(packed.as_slice()), 64 * 1024);
-    let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut reader, &mut raw)?;
-    if raw.len() >= 64 * 1024 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "that share code is too large"));
-    }
-    if !raw.starts_with(SHARE_MAGIC) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "that is not a Knox profile code"));
-    }
-    let at = SHARE_MAGIC.len();
-    let Some(version) = raw.get(at).copied() else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "that share code is truncated"));
-    };
-    if version > SHARE_VERSION {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "that share code is newer than this launcher",
-        ));
-    }
-    let payload: SharePayload = serde_json::from_slice(&raw[at + 1..]).map_err(io::Error::other)?;
-    if let Some(bad) = payload.mods.iter().find(|id| !valid_mod_id(id)) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("that share code contains an invalid mod id: {bad}"),
-        ));
-    }
-    if let Some(bad) = payload.workshop_ids.iter().find(|id| !valid_workshop_id(id)) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("that share code contains an invalid Workshop id: {bad}"),
-        ));
-    }
-    Ok(ModProfile {
-        id: String::new(),
-        name: payload.name,
-        loader: payload.loader,
-        mods: dedupe(payload.mods),
-        workshop_ids: dedupe(payload.workshop_ids),
-        last_used: None,
-        description: None,
-    })
-}
-
-pub fn decode_share(text: &str) -> io::Result<ModProfile> {
+pub fn decode_share(text: &str) -> io::Result<SharedProfile> {
     let text = text.trim();
     if text.starts_with('{') {
         let mut profile: ModProfile = serde_json::from_str(text).map_err(io::Error::other)?;
-        if let Some(bad) = profile.mods.iter().find(|id| !valid_mod_id(id)) {
+        if let Some(bad) = profile.mods.iter().find(|id| !crate::core::share::valid_mod_id(id)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("that profile contains an invalid mod id: {bad}"),
             ));
         }
-        if let Some(bad) = profile.workshop_ids.iter().find(|id| !valid_workshop_id(id)) {
+        if let Some(bad) =
+            profile.workshop_ids.iter().find(|id| !crate::core::share::valid_workshop_id(id))
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("that profile contains an invalid Workshop id: {bad}"),
             ));
         }
-        profile.mods = dedupe(profile.mods);
-        profile.workshop_ids = dedupe(profile.workshop_ids);
-        return Ok(profile);
+        profile.mods = crate::core::share::dedupe(profile.mods);
+        profile.workshop_ids = crate::core::share::dedupe(profile.workshop_ids);
+        return Ok(SharedProfile::from_profile(profile));
     }
-    decode_packed(text)
+    crate::core::share::decode(text)
 }

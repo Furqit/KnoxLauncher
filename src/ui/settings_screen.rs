@@ -85,7 +85,7 @@ impl KnoxApp {
                                     this.fail("Could not save settings", &error, cx);
                                     return;
                                 }
-                                this.flash(
+                                this.message(
                                     if *checked {
                                         "Launcher will minimize when the game starts"
                                     } else {
@@ -164,7 +164,7 @@ impl KnoxApp {
                                         .hover(|el| el.bg(rgb(CARD)).text_color(rgb(TEXT)))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if this.steamcmd_path.is_some() {
-                                                this.flash("SteamCMD executable verified", cx);
+                                                this.message("SteamCMD executable verified", cx);
                                             } else {
                                                 this.warn("SteamCMD executable not found", cx);
                                             }
@@ -285,7 +285,7 @@ impl KnoxApp {
                                                                             cx,
                                                                         );
                                                                     } else {
-                                                                        this.flash(
+                                                                        this.message(
                                                                             "SteamCMD installed",
                                                                             cx,
                                                                         );
@@ -420,7 +420,7 @@ impl KnoxApp {
                             this.rediscover(
                                 |this, cx| {
                                     let count = this.detected_loaders();
-                                    this.flash(
+                                    this.message(
                                         format!(
                                             "Scan complete ({count} loader{} ready)",
                                             if count == 1 { "" } else { "s" }
@@ -562,7 +562,7 @@ impl KnoxApp {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(path) = open_path.clone() {
                                         open_with_desktop(&path);
-                                        this.flash("Opened folder in file manager", cx);
+                                        this.message("Opened folder in file manager", cx);
                                     }
                                 }))
                                 .child("Open"),
@@ -615,7 +615,7 @@ impl KnoxApp {
                             settings.game_dir = None;
                             settings.cache_dir = None;
                             this.apply_settings(settings, cx);
-                            this.flash("Paths reset to detected folders", cx);
+                            this.message("Paths reset to detected folders", cx);
                         }))
                         .child("Reset to detected folders"),
                 ),
@@ -635,7 +635,7 @@ impl KnoxApp {
             .as_ref()
             .map_or_else(|| self.session.env.home.clone(), |install| install.game_dir.clone());
         let Some(picked) = pick_directory(&start) else {
-            self.flash("Folder picker closed", cx);
+            self.message("Folder picker closed", cx);
             return;
         };
         let Some(game_dir) = crate::install::find_game_dir(&picked) else {
@@ -658,7 +658,7 @@ impl KnoxApp {
             .as_ref()
             .map_or_else(|| self.session.env.home.clone(), |install| install.cache_dir.clone());
         let Some(picked) = pick_directory(&start) else {
-            self.flash("Folder picker closed", cx);
+            self.message("Folder picker closed", cx);
             return;
         };
         if !picked.is_dir() {
@@ -719,7 +719,7 @@ impl KnoxApp {
         self.session = Session::with_env_and_settings(env, settings);
         self.refresh_detection();
         if self.session.install.is_some() {
-            self.flash(format!("Found {} install(s)", self.session.installs.len()), cx);
+            self.message(format!("Found {} install(s)", self.session.installs.len()), cx);
         } else {
             self.warn("No install found in those folders", cx);
         }

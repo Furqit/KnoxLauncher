@@ -74,20 +74,17 @@ pub(super) fn group_header(
 ) -> Stateful<Div> {
     let key = group.key();
     let block = group.block();
-    div()
+    let toggle = div()
         .id(format!("issue-group-{key}"))
         .tag(move || format!("issue-group:{key}"))
         .role(gpui_kit::Role::Button)
         .aria_label(format!("{}, {count} {}", group.title(), if block { "Block" } else { "Warn" }))
         .interactive()
         .flex()
+        .flex_1()
         .items_center()
-        .justify_between()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(rgb(RULE))
+        .gap_2()
+        .min_w_0()
         .cursor_pointer()
         .hover(hover_surface)
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -96,29 +93,34 @@ pub(super) fn group_header(
             }
             cx.notify();
         }))
+        .child(icon(div(), 15.).text_color(rgb(MUTED)).child(if expanded {
+            "expand_more"
+        } else {
+            "chevron_right"
+        }))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(icon(div(), 15.).text_color(rgb(MUTED)).child(if expanded {
-                    "expand_more"
-                } else {
-                    "chevron_right"
-                }))
-                .child(
-                    sans(div().truncate(), 12.)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
-                        .child(group.title()),
-                )
-                .child(
-                    mono(div().flex_shrink_0(), 9.)
-                        .text_color(rgb(if block { ACCENT } else { MUTED }))
-                        .child(format!("{count} {}", if block { "Block" } else { "Warn" })),
-                ),
+            sans(div().truncate(), 12.)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(TEXT))
+                .child(group.title()),
         )
+        .child(
+            mono(div().flex_shrink_0(), 9.)
+                .text_color(rgb(if block { ACCENT } else { MUTED }))
+                .child(format!("{count} {}", if block { "Block" } else { "Warn" })),
+        );
+
+    div()
+        .id(format!("issue-group-row-{key}"))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(RULE))
+        .child(toggle)
         .when(group.resolvable(), |el| {
             el.child(
                 div()
@@ -127,6 +129,7 @@ pub(super) fn group_header(
                     .role(gpui_kit::Role::Button)
                     .aria_label(format!("Resolve {}", group.title()))
                     .interactive()
+                    .flex_shrink_0()
                     .px_2()
                     .py_1()
                     .rounded(px(4.))
@@ -134,7 +137,6 @@ pub(super) fn group_header(
                     .text_color(rgb(TEXT))
                     .hover(hover_surface)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
                         this.resolve_issue_group(group, cx);
                     }))
                     .child(sans(div(), 10.).child("Resolve")),

@@ -59,7 +59,7 @@ impl KnoxApp {
             blocked_fade_seq: 0,
             issues_expanded: std::collections::HashSet::new(),
             download: None,
-            download_queue: Vec::new(),
+            download_queue: std::collections::VecDeque::new(),
             download_done: Vec::new(),
             download_seq: 0,
             downloads_open: false,
@@ -67,6 +67,13 @@ impl KnoxApp {
             profile_rename: None,
             profile_share: None,
             profile_share_input: None,
+            profile_download: crate::ui::profiles::load_pending_download().and_then(
+                |(profile_id, code)| {
+                    let share = crate::profiles::decode_share(&code).ok()?;
+                    Some(ProfileDownload { profile_id, name: share.name.clone(), share })
+                },
+            ),
+            profile_download_resumed: false,
             profile_actions: None,
             confirm: None,
             dialog_focus: None,
@@ -173,11 +180,6 @@ impl KnoxApp {
         text: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        if kind != ToastKind::Error
-            && self.toast.as_ref().is_some_and(|toast| toast.kind == ToastKind::Error)
-        {
-            return;
-        }
         self.toast_seq = self.toast_seq.wrapping_add(1);
         let seq = self.toast_seq;
         let transient = kind != ToastKind::Error;
@@ -196,10 +198,6 @@ impl KnoxApp {
             });
         })
         .detach();
-    }
-
-    pub(in crate::ui) fn flash(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.message(text, cx);
     }
 
     pub(in crate::ui) fn fail(

@@ -121,7 +121,7 @@ pub fn mark_installed(id: &str) {
 }
 
 fn numeric_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|value| value.is_ascii_digit())
+    crate::model::is_workshop_id(id)
 }
 
 #[must_use]
@@ -807,16 +807,37 @@ pub fn creator_name(id: &str) -> Option<String> {
 }
 
 fn get(url: &str) -> Result<String, WorkshopError> {
-    let response = ureq::get(url)
-        .config()
-        .https_only(true)
-        .max_redirects(5)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent("Mozilla/5.0")
-        .build()
-        .call()
-        .map_err(|error| WorkshopError::Request(error.to_string()))?;
-    response.into_body().read_to_string().map_err(|error| WorkshopError::Request(error.to_string()))
+    for attempt in 0..2 {
+        let result = ureq::get(url)
+            .config()
+            .https_only(true)
+            .max_redirects(5)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .user_agent(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+                 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
+            .build()
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            )
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .call();
+        match result {
+            Ok(response) => {
+                return response
+                    .into_body()
+                    .read_to_string()
+                    .map_err(|error| WorkshopError::Request(error.to_string()));
+            }
+            Err(error) if attempt == 0 && error.to_string().contains("429") => {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(error) => return Err(WorkshopError::Request(error.to_string())),
+        }
+    }
+    Err(WorkshopError::Request("request failed".to_owned()))
 }
 
 fn parse_browse(html: &str) -> Result<(Vec<WorkshopItem>, u64), WorkshopError> {

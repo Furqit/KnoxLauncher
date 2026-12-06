@@ -55,11 +55,7 @@ impl Report {
 fn resolve_requirement<'a>(required: &str, mods: &'a [InstalledMod]) -> Option<&'a str> {
     mods.iter()
         .find(|item| item.id == required)
-        .or_else(|| {
-            mods.iter().find(|item| {
-                item.workshop_id.is_some_and(|workshop| workshop.to_string() == required)
-            })
-        })
+        .or_else(|| mods.iter().find(|item| item.workshop_matches(required)))
         .map(|item| item.id.as_str())
 }
 

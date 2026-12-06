@@ -14,7 +14,7 @@ impl KnoxApp {
             .session
             .mods
             .iter()
-            .find(|entry| entry.workshop_id.is_some_and(|id| id.to_string() == item.id))
+            .find(|entry| entry.workshop_matches(&item.id))
             .map(|entry| entry.loader);
         let steam = workshop::steam_url(&item.id);
         let page = workshop::page_url(&item.id);

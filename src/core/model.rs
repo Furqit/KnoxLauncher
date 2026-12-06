@@ -59,3 +59,8 @@ pub fn cache_dir_for(home: &std::path::Path) -> PathBuf {
 pub fn default_cache_dir() -> Option<PathBuf> {
     home_dir().map(|home| cache_dir_for(&home))
 }
+
+#[must_use]
+pub fn is_workshop_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+}

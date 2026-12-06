@@ -110,7 +110,6 @@ pub(super) fn this_installed(
     this: &mut KnoxApp,
     path: &std::path::Path,
     workshop_id: &str,
-    cx: &mut Context<KnoxApp>,
 ) -> Vec<String> {
     let wanted = workshop_id.parse::<u64>().ok();
     let ids: Vec<String> = this
@@ -126,7 +125,6 @@ pub(super) fn this_installed(
         .collect();
     workshop::mark_installed(workshop_id);
     this.mod_updates.remove(workshop_id);
-    this.message(format!("Installed to {}", path.display()), cx);
     ids
 }
 

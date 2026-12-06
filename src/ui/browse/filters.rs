@@ -8,11 +8,7 @@ impl KnoxApp {
 
     pub(in crate::ui) fn browse_keeps(&self, item: &workshop::WorkshopItem) -> bool {
         let installed = self.browse_installed.contains(&item.id);
-        let local = self
-            .session
-            .mods
-            .iter()
-            .find(|entry| entry.workshop_id.is_some_and(|id| id.to_string() == item.id));
+        let local = self.session.mods.iter().find(|entry| entry.workshop_matches(&item.id));
         if self.browse_filters.hide_installed && installed {
             return false;
         }
@@ -52,11 +48,7 @@ impl KnoxApp {
         item: &workshop::WorkshopItem,
         times: &std::collections::HashMap<String, u64>,
     ) -> bool {
-        let Some(local) = self
-            .session
-            .mods
-            .iter()
-            .find(|entry| entry.workshop_id.is_some_and(|id| id.to_string() == item.id))
+        let Some(local) = self.session.mods.iter().find(|entry| entry.workshop_matches(&item.id))
         else {
             return false;
         };

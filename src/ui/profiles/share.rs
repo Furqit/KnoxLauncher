@@ -1,5 +1,41 @@
 use super::super::*;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PendingDownload {
+    profile_id: String,
+    code: String,
+}
+
+fn pending_path() -> Option<std::path::PathBuf> {
+    crate::settings::config_dir().map(|dir| dir.join("cache/pending-profile.json"))
+}
+
+pub(in crate::ui) fn load_pending_download() -> Option<(String, String)> {
+    let path = pending_path()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let pending: PendingDownload = serde_json::from_str(&text).ok()?;
+    Some((pending.profile_id, pending.code))
+}
+
+fn save_pending_download(profile_id: &str, code: &str) {
+    let Some(path) = pending_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let pending = PendingDownload { profile_id: profile_id.to_owned(), code: code.to_owned() };
+    if let Ok(text) = serde_json::to_vec(&pending) {
+        let _ = crate::store::atomic_write(&path, &text);
+    }
+}
+
+fn clear_pending_download() {
+    if let Some(path) = pending_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 impl KnoxApp {
     pub(in crate::ui) fn export_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         self.profile_actions = None;
@@ -8,7 +44,11 @@ impl KnoxApp {
             self.message("Profile not found", cx);
             return;
         };
-        match crate::profiles::encode_share(&profile) {
+        if self.profile_download.as_ref().is_some_and(|download| download.profile_id == id) {
+            self.message("Wait for the profile download to finish before sharing it", cx);
+            return;
+        }
+        match crate::profiles::encode_share(&profile, &self.session.mods) {
             Ok(code) => {
                 self.profile_share_input = None;
                 self.profile_share = Some(ProfileShare {
@@ -67,8 +107,8 @@ impl KnoxApp {
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_else(|| share.text.clone());
-        let profile = match crate::profiles::decode_share(&text) {
-            Ok(profile) => profile,
+        let shared = match crate::profiles::decode_share(&text) {
+            Ok(shared) => shared,
             Err(error) => {
                 if let Some(share) = self.profile_share.as_mut() {
                     share.error = Some(format!("Could not read that profile: {error}"));
@@ -77,22 +117,32 @@ impl KnoxApp {
                 return;
             }
         };
-        if profile.name.trim().is_empty() {
+        if shared.name.trim().is_empty() {
             if let Some(share) = self.profile_share.as_mut() {
                 share.error = Some("That profile has no name".to_owned());
             }
             cx.notify();
             return;
         }
-        let name = profile.name.clone();
-        let mods = profile.mods.clone();
-        let workshop_ids = profile.workshop_ids.clone();
-        match self.session.import_shared_profile(profile) {
+        let name = shared.name.clone();
+        let workshop_ids = shared.workshop_ids.clone();
+        let deferred = shared.deferred();
+        match self.session.import_shared_profile(shared.to_profile()) {
             Ok(id) => {
                 self.profile_share = None;
                 self.profile_share_input = None;
-                let queued = self.queue_profile_downloads(&mods, &workshop_ids, cx);
-                if let Err(error) = self.session.activate_profile(&id) {
+                let queued = self.queue_profile_downloads(&workshop_ids, cx);
+                if deferred {
+                    save_pending_download(&id, &text);
+                    self.profile_download =
+                        Some(ProfileDownload { profile_id: id, name: name.clone(), share: shared });
+                    self.install_missing_profile_loader(cx);
+                    if queued == 0 || (self.download.is_none() && self.download_queue.is_empty()) {
+                        self.resolve_profile_download(cx);
+                    } else {
+                        self.message(format!("Imported {name}; downloading {queued} mod(s)"), cx);
+                    }
+                } else if let Err(error) = self.session.activate_profile(&id) {
                     self.fail("Could not activate the imported profile", &error, cx);
                 } else if queued > 0 {
                     self.install_missing_profile_loader(cx);
@@ -111,28 +161,89 @@ impl KnoxApp {
         }
     }
 
+    fn clear_profile_download(&mut self) {
+        self.profile_download = None;
+        clear_pending_download();
+    }
+
+    pub(in crate::ui) fn resume_profile_download(&mut self, cx: &mut Context<Self>) {
+        let Some(download) = self.profile_download.clone() else {
+            return;
+        };
+        if !self.session.profiles.iter().any(|profile| profile.id == download.profile_id) {
+            self.clear_profile_download();
+            return;
+        }
+        let queued = self.queue_profile_downloads(&download.share.workshop_ids, cx);
+        if queued == 0 || (self.download.is_none() && self.download_queue.is_empty()) {
+            self.resolve_profile_download(cx);
+        }
+    }
+
+    pub(in crate::ui) fn resolve_profile_download(&mut self, cx: &mut Context<Self>) {
+        let Some(download) = self.profile_download.clone() else {
+            return;
+        };
+        let workshop_ids = download.share.workshop_ids.clone();
+        if self.download.as_ref().is_some_and(|active| workshop_ids.contains(&active.id))
+            || self.download_queue.iter().any(|(id, _, _)| workshop_ids.contains(id))
+        {
+            return;
+        }
+        let mut missing = Vec::new();
+        for id in &workshop_ids {
+            let installed = self.session.mods.iter().any(|item| item.workshop_matches(id));
+            if !installed {
+                missing.push(id.clone());
+            }
+        }
+        if !missing.is_empty() {
+            self.clear_profile_download();
+            self.fail(
+                "Could not finish the profile import",
+                &format!("missing Workshop items: {}", missing.join(", ")),
+                cx,
+            );
+            return;
+        }
+        match crate::profiles::resolve_share(&download.share, &self.session.mods) {
+            Ok(mods) => {
+                if let Err(error) =
+                    self.session.apply_shared_profile(&download.profile_id, mods, workshop_ids)
+                {
+                    self.clear_profile_download();
+                    self.fail("Could not finish the profile import", &error, cx);
+                    return;
+                }
+                self.clear_profile_download();
+                if let Err(error) = self.session.activate_profile(&download.profile_id) {
+                    self.fail("Could not activate the imported profile", &error, cx);
+                } else {
+                    self.message(format!("Imported {}", download.name), cx);
+                }
+            }
+            Err(error) => {
+                self.clear_profile_download();
+                self.fail("Could not finish the profile import", &error, cx);
+            }
+        }
+    }
+
     fn queue_profile_downloads(
         &mut self,
-        mods: &[String],
         workshop_ids: &[String],
         cx: &mut Context<Self>,
     ) -> usize {
         let mut candidates: Vec<String> = workshop_ids.to_vec();
-        candidates.extend(
-            mods.iter().filter(|id| id.bytes().all(|value| value.is_ascii_digit())).cloned(),
-        );
         candidates.sort();
         candidates.dedup();
         let mut queued = 0;
         for id in candidates {
-            let installed = self.session.mods.iter().any(|entry| {
-                entry.id == id
-                    || entry.workshop_id.is_some_and(|workshop| workshop.to_string() == id)
-            });
+            let installed = self.session.mods.iter().any(|entry| entry.workshop_matches(&id));
             if installed {
                 continue;
             }
-            self.start_download(id.clone(), format!("Workshop {id}"), cx);
+            self.start_workshop_download(id, cx);
             queued += 1;
         }
         queued
@@ -157,7 +268,7 @@ impl KnoxApp {
         let hint = if importing {
             "Paste a Knox share code or one profile's JSON. Every Workshop mod in the profile downloads automatically."
         } else {
-            "Send this code to another player. It contains only the profile name, loader, and mod IDs, compressed to stay small."
+            "Send this code to another player. It contains the profile name, loader, Workshop items, and load order, compressed to stay small."
         };
         let body = {
             let mut body = div().flex().flex_col().gap_2();
