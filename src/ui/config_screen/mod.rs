@@ -1,5 +1,15 @@
 use super::*;
 
+pub(in crate::ui) const RESOLUTIONS: &[(&'static str, &'static str)] = &[
+    ("1280 x 720", "1280x720"),
+    ("1920 x 1080", "1920x1080"),
+    ("1920 x 1200", "1920x1200"),
+    ("2560 x 1080", "2560x1080"),
+    ("2560 x 1440", "2560x1440"),
+    ("3440 x 1440", "3440x1440"),
+    ("3840 x 2160", "3840x2160"),
+];
+
 fn config_category(label: &str, hint: &str) -> Div {
     div()
         .flex()

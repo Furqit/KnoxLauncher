@@ -65,6 +65,8 @@ impl KnoxApp {
                 config_edit: None,
                 config_tab: ConfigTab::Game,
                 config_value_input: None,
+                config_resolution_select: None,
+                config_resolution_sub: None,
             },
             downloads: DownloadsState {
                 download: None,

@@ -197,10 +197,12 @@ pub(super) fn dialog_header(
                 .justify_between()
                 .gap_3()
                 .child(
-                    sans(div(), 18.)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
-                        .child(title.to_owned()),
+                    div().flex_1().min_w_0().child(
+                        sans(div(), 18.)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT))
+                            .child(title.to_owned()),
+                    ),
                 )
                 .child(close_button(close_id, on_close)),
         )

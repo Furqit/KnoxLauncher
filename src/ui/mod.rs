@@ -16,6 +16,8 @@ use gpui_kit::Focusable as _;
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{Presence, Transition};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::SelectState;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
     Animation, AnimationExt as _, ClipboardItem, Context, Div, FocusHandle, FontWeight,
@@ -365,6 +367,8 @@ struct ConfigState {
     config_edit: Option<ConfigEdit>,
     config_tab: ConfigTab,
     config_value_input: Option<gpui_kit::Entity<InputState>>,
+    config_resolution_select: Option<gpui_kit::Entity<SelectState<SearchableVec<String>>>>,
+    config_resolution_sub: Option<gpui_kit::Subscription>,
 }
 
 struct DownloadsState {

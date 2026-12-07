@@ -1,5 +1,8 @@
 use super::super::*;
 
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::SelectState;
+
 impl KnoxApp {
     pub(in crate::ui) fn render_segment_setting(
         &self,
@@ -53,6 +56,44 @@ impl KnoxApp {
             .border_color(rgb(RULE))
             .child(self.setting_label(title, detail))
             .child(segments)
+    }
+
+    pub(in crate::ui) fn render_select_setting(
+        &self,
+        title: &'static str,
+        detail: &'static str,
+        current: &str,
+        select: Option<&gpui_kit::Entity<SelectState<SearchableVec<String>>>>,
+    ) -> Div {
+        let control = select.map_or_else(
+            || mono(div(), 10.).text_color(rgb(MUTED)).child(current.to_owned()).into_any_element(),
+            |state| {
+                div()
+                    .w(px(240.))
+                    .flex_shrink_0()
+                    .child(
+                        gpui_kit::component::select::Select::new(state)
+                            .placeholder(current.to_owned())
+                            .w_full()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(RULE))
+                            .bg(rgb(PAGE)),
+                    )
+                    .into_any_element()
+            },
+        );
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px_5()
+            .py_3()
+            .border_b_1()
+            .border_color(rgb(RULE))
+            .child(self.setting_label(title, detail))
+            .child(control)
     }
 
     pub(in crate::ui) fn render_switch_setting(

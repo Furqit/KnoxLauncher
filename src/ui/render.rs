@@ -1,6 +1,38 @@
 use super::*;
 
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::{SelectEvent, SelectState};
+
 impl KnoxApp {
+    fn ensure_config_resolution_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.screen != Screen::Config || self.config.config_resolution_select.is_some() {
+            return;
+        }
+        let current = self.config_resolution_label();
+        let labels: Vec<String> = crate::ui::config_screen::RESOLUTIONS
+            .iter()
+            .map(|(label, _)| (*label).to_owned())
+            .collect();
+        let initial =
+            labels.iter().position(|label| label.as_str() == current.as_str()).map(IndexPath::new);
+        let state = cx.new(|cx| SelectState::new(SearchableVec::new(labels), initial, window, cx));
+        self.config.config_resolution_sub = Some(cx.subscribe_in(
+            &state,
+            window,
+            |this, _state, event: &SelectEvent<SearchableVec<String>>, _, cx| {
+                if let SelectEvent::Confirm(Some(selected)) = event
+                    && let Some((_, value)) = crate::ui::config_screen::RESOLUTIONS
+                        .iter()
+                        .find(|(label, _)| *label == selected.as_str())
+                {
+                    this.apply_game_control(GameControl::Resolution, *value, cx);
+                }
+            },
+        ));
+        self.config.config_resolution_select = Some(state);
+    }
+
     fn current_detail(&self) -> Option<String> {
         self.mods
             .detail
@@ -177,6 +209,9 @@ impl Render for KnoxApp {
                     cx.notify();
                 }));
             self.config.config_input = Some(input);
+        }
+        if self.shell.screen == Screen::Config {
+            self.ensure_config_resolution_select(window, cx);
         }
         if self.mods.mod_input.is_none() {
             let input = cx.new(|cx| {

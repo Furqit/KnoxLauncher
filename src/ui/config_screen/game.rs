@@ -22,16 +22,7 @@ impl KnoxApp {
         } else {
             "Windowed"
         };
-        let resolution = self.config.config_game.as_ref().map_or_else(
-            || "1920 x 1080".to_owned(),
-            |game| {
-                format!(
-                    "{} x {}",
-                    game.value("width").unwrap_or("1920"),
-                    game.value("height").unwrap_or("1080")
-                )
-            },
-        );
+        let resolution = self.config_resolution_label();
         let fps = self
             .config
             .config_game
@@ -55,7 +46,6 @@ impl KnoxApp {
             .border_1()
             .border_color(rgb(RULE))
             .bg(rgb(CARD))
-            .overflow_hidden()
             .child(self.render_segment_setting(
                 "JVM heap allocation",
                 "Maximum memory reserved for Project Zomboid (-Xmx).",
@@ -83,21 +73,11 @@ impl KnoxApp {
                 GameControl::Window,
                 cx,
             ))
-            .child(self.render_segment_setting(
+            .child(self.render_select_setting(
                 "Resolution",
                 "Game window size, stored in options.ini.",
-                &[
-                    ("1280 x 720", "1280x720"),
-                    ("1920 x 1080", "1920x1080"),
-                    ("1920 x 1200", "1920x1200"),
-                    ("2560 x 1080", "2560x1080"),
-                    ("2560 x 1440", "2560x1440"),
-                    ("3440 x 1440", "3440x1440"),
-                    ("3840 x 2160", "3840x2160"),
-                ],
                 &resolution,
-                GameControl::Resolution,
-                cx,
+                self.config.config_resolution_select.as_ref(),
             ))
             .child(self.render_segment_setting(
                 "Frame rate limit",
@@ -121,6 +101,19 @@ impl KnoxApp {
                 GameControl::Debug,
                 cx,
             ))
+    }
+
+    pub(in crate::ui) fn config_resolution_label(&self) -> String {
+        self.config.config_game.as_ref().map_or_else(
+            || "1920 x 1080".to_owned(),
+            |game| {
+                format!(
+                    "{} x {}",
+                    game.value("width").unwrap_or("1920"),
+                    game.value("height").unwrap_or("1080")
+                )
+            },
+        )
     }
 
     pub(in crate::ui) fn apply_game_control(
