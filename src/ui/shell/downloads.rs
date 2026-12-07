@@ -2,9 +2,19 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_downloads_popover(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.downloads.download.is_some() as usize
-            + usize::from(self.downloads.steamcmd_installing);
-        let queued = self.downloads.download_queue.len();
+        let profile_ids = self
+            .profiles
+            .profile_download
+            .as_ref()
+            .map_or(&[][..], |profile| profile.share.workshop_ids.as_slice());
+        let is_profile = |id: &str| profile_ids.iter().any(|known| known == id);
+        let active = usize::from(self.profiles.profile_download.is_some())
+            + usize::from(self.downloads.steamcmd_installing)
+            + self.downloads.download.as_ref().is_some_and(|download| !is_profile(&download.id))
+                as usize;
+        let queued =
+            self.downloads.download_queue.iter().filter(|(id, _, _)| !is_profile(id)).count();
+        let done_visible = self.downloads.download_done.iter().any(|(id, _, _)| !is_profile(id));
         let size_of = |id: &str| {
             self.browse
                 .browse_items
@@ -55,7 +65,7 @@ impl KnoxApp {
                                     .child(format!("{active} active \u{00b7} {queued} queued")),
                             ),
                     )
-                    .when(!self.downloads.download_done.is_empty(), |el| {
+                    .when(done_visible, |el| {
                         el.child(
                             sans(div(), 10.)
                                 .id("downloads-clear")
@@ -113,7 +123,34 @@ impl KnoxApp {
                                     ))),
                             )
                             .child(if waiting {
-                                spinner("profile-download-spinner", 16., ACCENT)
+                                let cancel = cx.listener(|this, _, _, cx| {
+                                    this.cancel_profile_download(cx);
+                                });
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_shrink_0()
+                                    .child(spinner("profile-download-spinner", 16., ACCENT))
+                                    .child(
+                                        div()
+                                            .id("profile-download-cancel")
+                                            .tag(|| "profile-download-cancel".to_string())
+                                            .role(gpui_kit::Role::Button)
+                                            .aria_label("Cancel profile import")
+                                            .interactive()
+                                            .w(px(24.))
+                                            .h(px(24.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(4.))
+                                            .text_color(rgb(MUTED))
+                                            .hover(hover_icon)
+                                            .on_click(cancel)
+                                            .child(icon(div(), 15.).child("close")),
+                                    )
+                                    .into_any_element()
                             } else {
                                 icon(div(), 16.)
                                     .text_color(rgb(SAFE))
@@ -188,7 +225,9 @@ impl KnoxApp {
             );
         }
 
-        if let Some(download) = self.downloads.download.as_ref() {
+        if let Some(download) = self.downloads.download.as_ref()
+            && !is_profile(&download.id)
+        {
             let pct = percent(download.done, download.total);
             let paused_ui = download.paused_ui;
             panel = panel.child(
@@ -349,6 +388,9 @@ impl KnoxApp {
         }
 
         for (queued_index, (id, title, _)) in self.downloads.download_queue.iter().enumerate() {
+            if is_profile(id) {
+                continue;
+            }
             let size = size_of(id);
             panel = panel.child(
                 div()
@@ -402,6 +444,9 @@ impl KnoxApp {
         }
 
         for (id, title, ok) in &self.downloads.download_done {
+            if is_profile(id) {
+                continue;
+            }
             let size = size_of(id);
             panel = panel.child(
                 div()

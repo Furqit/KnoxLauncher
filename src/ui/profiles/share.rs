@@ -184,8 +184,35 @@ impl KnoxApp {
     }
 
     fn clear_profile_download(&mut self) {
-        self.profiles.profile_download = None;
+        if let Some(download) = self.profiles.profile_download.take() {
+            self.downloads
+                .download_done
+                .retain(|(id, _, _)| !download.share.workshop_ids.contains(id));
+        }
         clear_pending_download();
+    }
+
+    pub(in crate::ui) fn cancel_profile_download(&mut self, cx: &mut Context<Self>) {
+        let Some(ids) = self
+            .profiles
+            .profile_download
+            .as_ref()
+            .map(|download| download.share.workshop_ids.clone())
+        else {
+            return;
+        };
+        self.clear_profile_download();
+        self.downloads.download_queue.retain(|(id, _, _)| !ids.contains(id));
+        if let Some(active) =
+            self.downloads.download.as_mut().filter(|active| ids.contains(&active.id))
+            && !active.cancel.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            active.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            active.stage = Some("Cancelling...".to_owned());
+            let _ = std::fs::write(crate::ui::downloads::steam_cancel_path(active.seq), b"cancel");
+        }
+        self.message("Cancelled the profile import", cx);
+        cx.notify();
     }
 
     pub(in crate::ui) fn resume_profile_download(&mut self, cx: &mut Context<Self>) {
