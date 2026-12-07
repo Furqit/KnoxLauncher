@@ -135,6 +135,7 @@ pub(super) fn this_installed(
     workshop_id: &str,
 ) -> Vec<String> {
     let ids: Vec<String> = this
+        .shell
         .session
         .mods
         .iter()
@@ -146,7 +147,7 @@ pub(super) fn this_installed(
         .map(|item| item.id.clone())
         .collect();
     workshop::mark_installed(workshop_id);
-    this.mod_updates.remove(workshop_id);
+    this.mods.mod_updates.remove(workshop_id);
     ids
 }
 

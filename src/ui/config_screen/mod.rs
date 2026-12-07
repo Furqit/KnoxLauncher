@@ -29,28 +29,30 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn load_config_silent(&mut self) {
-        let Some(cache) = self.session.install.as_ref().map(|install| install.cache_dir.clone())
+        let Some(cache) =
+            self.shell.session.detection.install.as_ref().map(|install| install.cache_dir.clone())
         else {
-            self.config_error = Some("No install found".to_owned());
-            self.config_game = None;
-            self.config_mods = None;
+            self.config.config_error = Some("No install found".to_owned());
+            self.config.config_game = None;
+            self.config.config_mods = None;
             return;
         };
         let game_path = crate::config::game_path(&cache);
         let existed = game_path.exists();
-        self.config_error =
+        self.config.config_error =
             if existed { None } else { Some("options.ini not found; showing defaults".to_owned()) };
         match crate::config::GameSettings::load(&game_path) {
-            Ok(settings) => self.config_game = Some(settings),
+            Ok(settings) => self.config.config_game = Some(settings),
             Err(error) => {
-                self.config_game = None;
+                self.config.config_game = None;
                 if existed {
-                    self.config_error = Some(format!("Could not read options.ini: {error}"));
+                    self.config.config_error = Some(format!("Could not read options.ini: {error}"));
                 }
             }
         }
-        self.config_mods = crate::config::ModSettings::load(&crate::config::mods_path(&cache)).ok();
-        self.mod_generation = self.mod_generation.wrapping_add(1);
+        self.config.config_mods =
+            crate::config::ModSettings::load(&crate::config::mods_path(&cache)).ok();
+        self.mods.mod_generation = self.mods.mod_generation.wrapping_add(1);
     }
 
     pub(in crate::ui) fn set_config_value(
@@ -62,8 +64,11 @@ impl KnoxApp {
         let (kind, identity) = match target {
             ConfigTarget::LaunchArgs => (Some(crate::config::ValueKind::Text), None),
             ConfigTarget::Mod(index) => {
-                let option =
-                    self.config_mods.as_ref().and_then(|settings| settings.options.get(index));
+                let option = self
+                    .config
+                    .config_mods
+                    .as_ref()
+                    .and_then(|settings| settings.options.get(index));
                 (
                     option.map(crate::config::ModOption::value_kind),
                     option.map(|option| (option.mod_id.clone(), option.key.clone())),
@@ -86,7 +91,7 @@ impl KnoxApp {
                     self.message("That setting is no longer available", cx);
                     return;
                 };
-                let Some(settings) = self.config_mods.as_mut() else {
+                let Some(settings) = self.config.config_mods.as_mut() else {
                     self.message("ModOptions.ini is not loaded", cx);
                     return;
                 };
@@ -101,14 +106,14 @@ impl KnoxApp {
                 settings.set(index, value)
             }
             ConfigTarget::LaunchArgs => {
-                self.session.settings.launch_args =
+                self.shell.session.profile.settings.launch_args =
                     if value.trim().is_empty() { None } else { Some(value.to_owned()) };
                 Ok(())
             }
         };
         match result {
             Ok(()) => {
-                self.config_edit = None;
+                self.config.config_edit = None;
                 self.message("Setting updated; save changes to write it", cx);
             }
             Err(error) => self.fail("Could not update the setting", &error, cx),
@@ -123,22 +128,23 @@ impl KnoxApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.config_focus.is_none() {
-            self.config_focus = Some(cx.focus_handle());
+        if self.config.config_focus.is_none() {
+            self.config.config_focus = Some(cx.focus_handle());
         }
-        self.return_focus = window.focused(cx);
+        self.shell.return_focus = window.focused(cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let handle = input.read(cx).focus_handle(cx).clone();
         window.focus(&handle, cx);
-        self.config_value_input = Some(input);
-        self.config_edit = Some(ConfigEdit { target, title });
+        self.config.config_value_input = Some(input);
+        self.config.config_edit = Some(ConfigEdit { target, title });
         cx.notify();
     }
 
     pub(in crate::ui) fn render_config(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let query = self.config_query.trim().to_lowercase();
+        let query = self.config.config_query.trim().to_lowercase();
         let height = (window.viewport_size().height.as_f32() - 150.).max(420.);
         let mod_ids: Vec<String> = self
+            .config
             .config_mods
             .as_ref()
             .map(|settings| settings.mods().into_iter().map(str::to_owned).collect())
@@ -167,7 +173,7 @@ impl KnoxApp {
                 .border_1()
                 .border_color(rgb(RULE))
                 .child(icon(div(), 16.).text_color(rgb(MUTED)).child("search"))
-                .child(div().flex_1().when_some(self.config_input.as_ref(), |el, input| {
+                .child(div().flex_1().when_some(self.config.config_input.as_ref(), |el, input| {
                     el.child(Input::new(input).appearance(false).cleanable(true))
                 })),
         );
@@ -206,7 +212,7 @@ impl KnoxApp {
                 .justify_between()
                 .gap_4()
                 .child(sans(div(), 20.).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child(
-                    match &self.config_tab {
+                    match &self.config.config_tab {
                         ConfigTab::Game => "Project Zomboid".to_owned(),
                         ConfigTab::Mod(id) => self.mod_name(id),
                     },
@@ -243,19 +249,19 @@ impl KnoxApp {
                                 .text_color(rgb(INK))
                                 .hover(hover_dim)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let game_running = this.session.game_running;
-                                    if let Err(error) = this.session.settings.save() {
+                                    let game_running = this.shell.session.game_running;
+                                    if let Err(error) = this.shell.session.profile.settings.save() {
                                         this.fail("Could not save settings", &error, cx);
                                         return;
                                     }
-                                    if let Some(game) = this.config_game.as_ref()
+                                    if let Some(game) = this.config.config_game.as_ref()
                                         && let Err(error) =
                                             game.save_with_game_running(game_running)
                                     {
                                         this.fail("Could not save options.ini", &error, cx);
                                         return;
                                     }
-                                    if let Some(mods) = this.config_mods.as_ref()
+                                    if let Some(mods) = this.config.config_mods.as_ref()
                                         && let Err(error) =
                                             mods.save_with_game_running(game_running)
                                     {
@@ -269,11 +275,11 @@ impl KnoxApp {
                 ),
         );
 
-        if let Some(error) = &self.config_error {
+        if let Some(error) = &self.config.config_error {
             panel = panel.child(error_note(error));
         }
 
-        let body = match &self.config_tab {
+        let body = match &self.config.config_tab {
             ConfigTab::Game => self.render_config_game(cx),
             ConfigTab::Mod(id) => self.render_config_mod(id, cx),
         };
@@ -309,7 +315,7 @@ impl KnoxApp {
         tab: ConfigTab,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let active = self.config_tab == tab;
+        let active = self.config.config_tab == tab;
         let id = match &tab {
             ConfigTab::Game => "config-tab-game".to_owned(),
             ConfigTab::Mod(id) => format!("config-tab-{id}"),
@@ -331,7 +337,7 @@ impl KnoxApp {
             .when(active, |el| el.bg(rgb(CARD_2)))
             .hover(hover_surface)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.config_tab = next.clone();
+                this.config.config_tab = next.clone();
                 cx.notify();
             }))
             .child(

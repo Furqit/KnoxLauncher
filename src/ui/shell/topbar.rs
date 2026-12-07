@@ -2,8 +2,8 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_topbar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let blocks = self.session.report.blocks();
-        let subtitle = match self.screen {
+        let blocks = self.shell.session.report.blocks();
+        let subtitle = match self.shell.screen {
             Screen::Setup => "First launch setup",
             Screen::Browse => "Steam Workshop",
             Screen::Profiles => "Active profile & loadouts",
@@ -13,7 +13,7 @@ impl KnoxApp {
         };
 
         let mut right = div().flex().items_center().gap_2();
-        if self.scanning {
+        if self.mods.scanning {
             right = right.child(
                 div()
                     .flex()
@@ -29,7 +29,7 @@ impl KnoxApp {
                     .child(spinner("top:scan-spinner", 16., MUTED))
                     .child(mono(div(), 11.).child("Scanning...")),
             );
-        } else if self.browse_loading && self.screen == Screen::Browse {
+        } else if self.browse.browse_loading && self.shell.screen == Screen::Browse {
             right = right.child(
                 div()
                     .flex()
@@ -46,7 +46,9 @@ impl KnoxApp {
                     .child(mono(div(), 11.).child("Loading...")),
             );
         }
-        if !self.scanning && !(self.browse_loading && self.screen == Screen::Browse) {
+        if !self.mods.scanning
+            && !(self.browse.browse_loading && self.shell.screen == Screen::Browse)
+        {
             right = right.child(
                 div()
                     .id("rescan")
@@ -69,12 +71,12 @@ impl KnoxApp {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rediscover(
                             |this, cx| {
-                                if this.session.install.is_some() {
+                                if this.shell.session.detection.install.is_some() {
                                     this.message(
                                         format!(
                                             "Rescan found {}",
                                             counted(
-                                                this.session.installs.len(),
+                                                this.shell.session.detection.installs.len(),
                                                 "install",
                                                 "installs"
                                             )
@@ -120,9 +122,9 @@ impl KnoxApp {
                     if !this.menu_toggle_allowed() {
                         return;
                     }
-                    let open = this.quickfix_open;
+                    let open = this.shell.quickfix_open;
                     this.dismiss_menus(cx);
-                    this.quickfix_open = !open;
+                    this.shell.quickfix_open = !open;
                     cx.notify();
                 }))
                 .child(sans(div(), 13.).child(if blocks > 0 {
@@ -152,7 +154,7 @@ impl KnoxApp {
                         sans(div(), 20.)
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(TEXT))
-                            .child(self.screen.label()),
+                            .child(self.shell.screen.label()),
                     )
                     .child(sans(div(), 12.).text_color(rgb(MUTED)).child(subtitle)),
             )

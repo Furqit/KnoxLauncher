@@ -3,38 +3,43 @@ use super::BROWSE_SORTS;
 
 impl KnoxApp {
     fn browse_pending_mut(&mut self) -> &mut BrowseFilters {
-        self.browse_pending.as_mut().expect("browse filter panel open")
+        self.browse.browse_pending.as_mut().expect("browse filter panel open")
     }
 
     pub(in crate::ui) fn browse_keeps(&self, item: &workshop::WorkshopItem) -> bool {
         let installed = self.workshop_installed(&item.id);
         let local = self.mod_for_workshop(&item.id);
-        if self.browse_filters.hide_installed && installed {
+        if self.browse.browse_filters.hide_installed && installed {
             return false;
         }
-        if !self.browse_filters.categories.is_empty() {
+        if !self.browse.browse_filters.categories.is_empty() {
             let tagged = item.tags.iter().any(|tag| {
-                self.browse_filters.categories.iter().any(|name| name.eq_ignore_ascii_case(tag))
+                self.browse
+                    .browse_filters
+                    .categories
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(tag))
             });
             if !tagged {
                 return false;
             }
         }
-        if let Some(want_jar) = self.browse_filters.bytecode
+        if let Some(want_jar) = self.browse.browse_filters.bytecode
             && let Some(local) = local
             && local.jars.is_empty() == want_jar
         {
             return false;
         }
-        if self.browse_filters.compatible
-            && !local.is_some_and(|entry| is_enabled(self.session.list.as_ref(), &entry.id))
+        if self.browse.browse_filters.compatible
+            && !local.is_some_and(|entry| is_enabled(self.shell.session.list.as_ref(), &entry.id))
         {
             return false;
         }
-        if self.browse_filters.deps && !local.is_some_and(|entry| !entry.requires.is_empty()) {
+        if self.browse.browse_filters.deps && !local.is_some_and(|entry| !entry.requires.is_empty())
+        {
             return false;
         }
-        let Some(days) = self.browse_filters.days else {
+        let Some(days) = self.browse.browse_filters.days else {
             return true;
         };
         let now = std::time::SystemTime::now()
@@ -64,36 +69,36 @@ impl KnoxApp {
     pub(in crate::ui) fn browse_sort_options(&self) -> Vec<(String, bool)> {
         BROWSE_SORTS
             .iter()
-            .map(|(sort, label)| ((*label).to_owned(), self.browse_sort == *sort))
+            .map(|(sort, label)| ((*label).to_owned(), self.browse.browse_sort == *sort))
             .collect()
     }
 
     pub(in crate::ui) fn apply_browse_filters(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.browse_pending.clone() else {
+        let Some(pending) = self.browse.browse_pending.clone() else {
             return;
         };
-        self.browse_filters = pending;
-        self.browse_page = 1;
-        self.browse_stream.clear();
-        self.browse_stream_page = 1;
-        self.browse_stream_first = 1;
-        self.browse_stream_key.clear();
+        self.browse.browse_filters = pending;
+        self.browse.browse_page = 1;
+        self.browse.browse_stream.clear();
+        self.browse.browse_stream_page = 1;
+        self.browse.browse_stream_first = 1;
+        self.browse.browse_stream_key.clear();
         self.fetch_browse(cx);
     }
 
     pub(in crate::ui) fn reset_browse_filters(&mut self, cx: &mut Context<Self>) {
-        self.browse_filters = BrowseFilters::default();
-        self.browse_pending = Some(BrowseFilters::default());
-        self.browse_page = 1;
-        self.browse_stream.clear();
-        self.browse_stream_page = 1;
-        self.browse_stream_first = 1;
-        self.browse_stream_key.clear();
+        self.browse.browse_filters = BrowseFilters::default();
+        self.browse.browse_pending = Some(BrowseFilters::default());
+        self.browse.browse_page = 1;
+        self.browse.browse_stream.clear();
+        self.browse.browse_stream_page = 1;
+        self.browse.browse_stream_first = 1;
+        self.browse.browse_stream_key.clear();
         self.fetch_browse(cx);
     }
 
     pub(in crate::ui) fn render_browse_filters(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let pending = self.browse_pending.as_ref().expect("browse filter panel open");
+        let pending = self.browse.browse_pending.as_ref().expect("browse filter panel open");
         let mut panel = div()
             .id("browse-filters-popover")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -271,7 +276,7 @@ impl KnoxApp {
                 active,
                 cx.listener(move |this, _, _, cx| {
                     this.apply_browse_sort(index);
-                    this.browse_sort_open = false;
+                    this.browse.browse_sort_open = false;
                     this.fetch_browse(cx);
                     cx.notify();
                 }),
@@ -282,8 +287,8 @@ impl KnoxApp {
 
     pub(in crate::ui) fn apply_browse_sort(&mut self, index: usize) {
         if let Some((sort, _)) = BROWSE_SORTS.get(index) {
-            self.browse_sort = *sort;
-            self.browse_page = 1;
+            self.browse.browse_sort = *sort;
+            self.browse.browse_page = 1;
         }
     }
 
@@ -310,9 +315,9 @@ impl KnoxApp {
             .when(enabled, |el| {
                 el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                     if label == "Next" {
-                        this.browse_page += 1;
+                        this.browse.browse_page += 1;
                     } else {
-                        this.browse_page = this.browse_page.saturating_sub(1);
+                        this.browse.browse_page = this.browse.browse_page.saturating_sub(1);
                     }
                     this.fetch_browse(cx);
                 }))
@@ -333,8 +338,8 @@ impl KnoxApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.browse_query = value.to_owned();
-        if let Some(input) = self.browse_input.clone() {
+        self.browse.browse_query = value.to_owned();
+        if let Some(input) = self.browse.browse_input.clone() {
             input.update(cx, |state, cx| {
                 state.set_value(value, window, cx);
             });
@@ -342,6 +347,6 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn has_local_filters(&self) -> bool {
-        self.browse_filters.active_count() > 0
+        self.browse.browse_filters.active_count() > 0
     }
 }

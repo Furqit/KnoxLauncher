@@ -31,18 +31,18 @@ impl KnoxApp {
     }
 
     fn check_update(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if matches!(self.update, UpdateUi::Checking) {
+        if matches!(self.updates.update, UpdateUi::Checking) {
             if manual {
                 self.message("An update check is already running", cx);
             }
             return;
         }
         if matches!(
-            self.update,
+            self.updates.update,
             UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
         ) {
             if manual {
-                if matches!(self.update, UpdateUi::Ready { .. }) {
+                if matches!(self.updates.update, UpdateUi::Ready { .. }) {
                     self.message("An update is ready; restart to install it", cx);
                 } else {
                     self.message("An update is already in progress", cx);
@@ -50,9 +50,9 @@ impl KnoxApp {
             }
             return;
         }
-        let seq = self.update_seq.wrapping_add(1);
-        self.update_seq = seq;
-        self.update = UpdateUi::Checking;
+        let seq = self.updates.update_seq.wrapping_add(1);
+        self.updates.update_seq = seq;
+        self.updates.update = UpdateUi::Checking;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -60,18 +60,18 @@ impl KnoxApp {
                 .spawn(async move { update::check_latest(env!("CARGO_PKG_VERSION")) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.update_seq != seq {
+                if this.updates.update_seq != seq {
                     return;
                 }
-                this.update_checked_at = crate::loader_update::now_secs();
+                this.updates.update_checked_at = crate::loader_update::now_secs();
                 match result {
                     Ok(Some(found)) => {
                         let version = found.manifest.version.clone();
-                        this.update = UpdateUi::Downloading { version };
+                        this.updates.update = UpdateUi::Downloading { version };
                         this.download_update(found, seq, cx);
                     }
                     Ok(None) => {
-                        this.update = UpdateUi::Idle;
+                        this.updates.update = UpdateUi::Idle;
                         if manual {
                             this.message("Knox Launcher is up to date", cx);
                         }
@@ -79,7 +79,7 @@ impl KnoxApp {
                     }
                     Err(error) => {
                         eprintln!("update check failed: {error}");
-                        this.update = UpdateUi::Idle;
+                        this.updates.update = UpdateUi::Idle;
                         if manual {
                             this.warn(format!("Could not check for updates: {error}"), cx);
                         }
@@ -102,13 +102,13 @@ impl KnoxApp {
             let result =
                 cx.background_executor().spawn(async move { update::download(&found) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.update_seq != seq {
+                if this.updates.update_seq != seq {
                     if let Ok(path) = &result {
                         let _ = std::fs::remove_file(path);
                     }
                     return;
                 }
-                this.update = match result {
+                this.updates.update = match result {
                     Ok(path) => UpdateUi::Ready { path, update: ready },
                     Err(error) => UpdateUi::Failed { message: error.to_string() },
                 };
@@ -119,25 +119,25 @@ impl KnoxApp {
     }
 
     fn install_update(&mut self, cx: &mut Context<Self>) {
-        let result = match &self.update {
+        let result = match &self.updates.update {
             UpdateUi::Ready { path, update } => update::restart_and_install(path, update),
             _ => return,
         };
         match result {
             Ok(()) => {
-                self.update = UpdateUi::Restarting;
+                self.updates.update = UpdateUi::Restarting;
                 cx.notify();
                 cx.quit();
             }
             Err(error) => {
-                self.update = UpdateUi::Failed { message: error.to_string() };
+                self.updates.update = UpdateUi::Failed { message: error.to_string() };
                 cx.notify();
             }
         }
     }
 
     pub(in crate::ui) fn update_status(&self) -> String {
-        match &self.update {
+        match &self.updates.update {
             UpdateUi::Idle => "Up to date".to_owned(),
             UpdateUi::Checking => "Checking...".to_owned(),
             UpdateUi::Downloading { version } => format!("Downloading v{version}"),
@@ -150,11 +150,11 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn update_last_checked(&self) -> String {
-        checked_ago(self.update_checked_at)
+        checked_ago(self.updates.update_checked_at)
     }
 
     pub(in crate::ui) fn render_update_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        match &self.update {
+        match &self.updates.update {
             UpdateUi::Downloading { version } => {
                 let banner = div()
                     .h(px(42.))
@@ -179,8 +179,8 @@ impl KnoxApp {
                             .child("You can keep using the launcher"),
                     )
                     .child(self.text_button("Dismiss", "update-dismiss", cx, |this, cx| {
-                        this.update_seq = this.update_seq.wrapping_add(1);
-                        this.update = UpdateUi::Idle;
+                        this.updates.update_seq = this.updates.update_seq.wrapping_add(1);
+                        this.updates.update = UpdateUi::Idle;
                         cx.notify();
                     }));
                 Some(div().child(if ANIMATE {
@@ -254,11 +254,11 @@ impl KnoxApp {
                     )
                     .child(div().flex_1())
                     .child(self.text_button("Retry", "update-retry", cx, |this, cx| {
-                        this.update = UpdateUi::Idle;
+                        this.updates.update = UpdateUi::Idle;
                         this.check_update(true, cx);
                     }))
                     .child(self.text_button("Dismiss", "update-dismiss", cx, |this, cx| {
-                        this.update = UpdateUi::Idle;
+                        this.updates.update = UpdateUi::Idle;
                         cx.notify();
                     })),
             ),

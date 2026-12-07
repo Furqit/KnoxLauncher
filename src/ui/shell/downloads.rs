@@ -2,10 +2,15 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_downloads_popover(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.download.is_some() as usize + usize::from(self.steamcmd_installing);
-        let queued = self.download_queue.len();
+        let active = self.downloads.download.is_some() as usize
+            + usize::from(self.downloads.steamcmd_installing);
+        let queued = self.downloads.download_queue.len();
         let size_of = |id: &str| {
-            self.browse_items.iter().find(|item| item.id == id).map_or(0, |item| item.file_size)
+            self.browse
+                .browse_items
+                .iter()
+                .find(|item| item.id == id)
+                .map_or(0, |item| item.file_size)
         };
         let mut panel = div()
             .id("downloads-popover")
@@ -50,7 +55,7 @@ impl KnoxApp {
                                     .child(format!("{active} active \u{00b7} {queued} queued")),
                             ),
                     )
-                    .when(!self.download_done.is_empty(), |el| {
+                    .when(!self.downloads.download_done.is_empty(), |el| {
                         el.child(
                             sans(div(), 10.)
                                 .id("downloads-clear")
@@ -59,7 +64,7 @@ impl KnoxApp {
                                 .text_color(rgb(ACCENT))
                                 .hover(|el| el.opacity(0.8))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.download_done.clear();
+                                    this.downloads.download_done.clear();
                                     cx.notify();
                                 }))
                                 .child("Clear completed"),
@@ -67,7 +72,7 @@ impl KnoxApp {
                     }),
             );
 
-        if let Some(profile) = self.profile_download.as_ref() {
+        if let Some(profile) = self.profiles.profile_download.as_ref() {
             let total = profile.share.workshop_ids.len();
             let mut done = 0;
             for id in &profile.share.workshop_ids {
@@ -134,14 +139,14 @@ impl KnoxApp {
             );
         }
 
-        if self.steamcmd_installing {
-            let pct = self.steamcmd_progress.clamp(0.0, 1.0);
-            let stage = if self.steamcmd_stage.is_empty() {
+        if self.downloads.steamcmd_installing {
+            let pct = self.downloads.steamcmd_progress.clamp(0.0, 1.0);
+            let stage = if self.downloads.steamcmd_stage.is_empty() {
                 "Installing SteamCMD".to_owned()
             } else if pct > 0.0 {
-                format!("{} {:.0}%", self.steamcmd_stage, pct * 100.0)
+                format!("{} {:.0}%", self.downloads.steamcmd_stage, pct * 100.0)
             } else {
-                self.steamcmd_stage.clone()
+                self.downloads.steamcmd_stage.clone()
             };
             panel = panel.child(
                 div()
@@ -183,7 +188,7 @@ impl KnoxApp {
             );
         }
 
-        if let Some(download) = self.download.as_ref() {
+        if let Some(download) = self.downloads.download.as_ref() {
             let pct = percent(download.done, download.total);
             let paused_ui = download.paused_ui;
             panel = panel.child(
@@ -244,7 +249,9 @@ impl KnoxApp {
                                                 .text_color(rgb(MUTED))
                                                 .hover(hover_icon)
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    if let Some(download) = this.download.as_mut() {
+                                                    if let Some(download) =
+                                                        this.downloads.download.as_mut()
+                                                    {
                                                         download.paused_ui = !download.paused_ui;
                                                         download.paused.store(
                                                             download.paused_ui,
@@ -277,7 +284,7 @@ impl KnoxApp {
                                             .hover(hover_icon)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let path = if let Some(download) =
-                                                    this.download.as_mut()
+                                                    this.downloads.download.as_mut()
                                                 {
                                                     if download.cancel.load(Ordering::SeqCst) {
                                                         return;
@@ -341,7 +348,7 @@ impl KnoxApp {
             );
         }
 
-        for (queued_index, (id, title, _)) in self.download_queue.iter().enumerate() {
+        for (queued_index, (id, title, _)) in self.downloads.download_queue.iter().enumerate() {
             let size = size_of(id);
             panel = panel.child(
                 div()
@@ -384,8 +391,8 @@ impl KnoxApp {
                             .text_color(rgb(MUTED))
                             .hover(hover_icon)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if queued_index < this.download_queue.len() {
-                                    this.download_queue.remove(queued_index);
+                                if queued_index < this.downloads.download_queue.len() {
+                                    this.downloads.download_queue.remove(queued_index);
                                 }
                                 cx.notify();
                             }))
@@ -394,7 +401,7 @@ impl KnoxApp {
             );
         }
 
-        for (id, title, ok) in &self.download_done {
+        for (id, title, ok) in &self.downloads.download_done {
             let size = size_of(id);
             panel = panel.child(
                 div()

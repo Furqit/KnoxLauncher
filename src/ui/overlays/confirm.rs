@@ -15,9 +15,9 @@ impl KnoxApp {
         let mod_id = self
             .mod_for_workshop(&id)
             .map(|item| item.id.clone())
-            .or_else(|| self.session.installed_id_for(&id))
+            .or_else(|| self.shell.session.installed_id_for(&id))
             .unwrap_or_else(|| id.clone());
-        let shared = self.session.other_profile_uses(&mod_id);
+        let shared = self.shell.session.other_profile_uses(&mod_id);
         let (kind, body) = match local {
             Some(dir) => (
                 ConfirmKind::Local { id, dir },
@@ -42,10 +42,11 @@ impl KnoxApp {
 
     pub(in crate::ui) fn confirm_uninstall_selected(&mut self, cx: &mut Context<Self>) {
         let items: Vec<(String, Option<PathBuf>)> = self
+            .mods
             .mod_selected
             .iter()
             .filter_map(|id| {
-                let item = self.session.mods.iter().find(|item| &item.id == id)?;
+                let item = self.shell.session.mods.iter().find(|item| &item.id == id)?;
                 Some(item.workshop_id.map_or_else(
                     || (item.id.clone(), Some(item.dir.clone())),
                     |workshop| (workshop.to_string(), None),
@@ -60,9 +61,9 @@ impl KnoxApp {
             let mod_id = self
                 .mod_for_workshop(id)
                 .map(|item| item.id.clone())
-                .or_else(|| self.session.installed_id_for(id))
+                .or_else(|| self.shell.session.installed_id_for(id))
                 .unwrap_or_else(|| id.clone());
-            self.session.other_profile_uses(&mod_id)
+            self.shell.session.other_profile_uses(&mod_id)
         });
         let (body, success) = if shared {
             (
@@ -120,7 +121,7 @@ impl KnoxApp {
         } else {
             format!("{verb} \"{name}\"?")
         };
-        self.confirm = Some(Confirm {
+        self.shell.confirm = Some(Confirm {
             title,
             body: body.to_owned(),
             verb: verb.to_owned(),
@@ -129,12 +130,12 @@ impl KnoxApp {
             failure,
             close_detail,
         });
-        self.menu_guard = Some(Instant::now());
+        self.shell.menu_guard = Some(Instant::now());
         cx.notify();
     }
 
     pub(in crate::ui) fn accept_confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(confirm) = self.confirm.take() else {
+        let Some(confirm) = self.shell.confirm.take() else {
             return;
         };
         let outcome = match confirm.kind {
@@ -148,7 +149,7 @@ impl KnoxApp {
                     }
                 }
                 if errors.is_empty() {
-                    self.mod_selected.clear();
+                    self.mods.mod_selected.clear();
                     self.refresh_mod_caches();
                     Ok(())
                 } else {
@@ -156,13 +157,13 @@ impl KnoxApp {
                 }
             }
             ConfirmKind::Profile { id } => {
-                self.session.delete_profile(&id).map_err(|error| error.to_string())
+                self.shell.session.delete_profile(&id).map_err(|error| error.to_string())
             }
         };
         match outcome {
             Ok(()) => {
                 if confirm.close_detail {
-                    self.detail = None;
+                    self.mods.detail = None;
                 }
                 self.message(confirm.success, cx);
             }
@@ -171,10 +172,10 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn render_confirm(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let confirm = self.confirm.as_ref().expect("confirm dialog");
+        let confirm = self.shell.confirm.as_ref().expect("confirm dialog");
         let title = confirm.title.clone();
         let body = confirm.body.clone();
-        let focus = self.dialog_focus.clone().expect("dialog focus");
+        let focus = self.shell.dialog_focus.clone().expect("dialog focus");
 
         modal(
             "confirm",
@@ -182,7 +183,7 @@ impl KnoxApp {
             None,
             &focus,
             cx.listener(|this, _, _, cx| {
-                this.confirm = None;
+                this.shell.confirm = None;
                 cx.notify();
             }),
             move |dialog| {
@@ -192,7 +193,7 @@ impl KnoxApp {
                         None,
                         "confirm-close",
                         cx.listener(|this, _, _, cx| {
-                            this.confirm = None;
+                            this.shell.confirm = None;
                             cx.notify();
                         }),
                     ))
@@ -204,7 +205,7 @@ impl KnoxApp {
                                 "Cancel",
                                 "confirm-cancel".to_owned(),
                                 cx.listener(|this, _, _, cx| {
-                                    this.confirm = None;
+                                    this.shell.confirm = None;
                                     cx.notify();
                                 }),
                             ))

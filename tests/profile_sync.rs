@@ -48,7 +48,7 @@ fn active_profile_should_follow_enabled_and_forgotten_mods() {
         .expect("write active list");
 
     let mut session = Session::with_env(env(temp.path()));
-    session.profiles = vec![ModProfile {
+    session.profile.profiles = vec![ModProfile {
         id: "active".to_owned(),
         name: "Active".to_owned(),
         loader: LoaderKind::Vanilla,
@@ -56,7 +56,7 @@ fn active_profile_should_follow_enabled_and_forgotten_mods() {
         last_used: None,
         description: None,
     }];
-    session.active_profile = Some("active".to_owned());
+    session.profile.active_profile = Some("active".to_owned());
 
     session.toggle("Injected", true).expect("enable mod");
     assert_eq!(
@@ -81,7 +81,7 @@ fn active_profile_should_follow_enabled_and_forgotten_mods() {
         Some(vec!["Existing".to_owned()])
     );
 
-    session.profiles.push(ModProfile {
+    session.profile.profiles.push(ModProfile {
         id: "other".to_owned(),
         name: "Other".to_owned(),
         loader: LoaderKind::Vanilla,
@@ -91,6 +91,7 @@ fn active_profile_should_follow_enabled_and_forgotten_mods() {
     });
     session.activate_profile("other").expect("activate profile");
     let previous = session
+        .profile
         .profiles
         .iter()
         .find(|profile| profile.id == "active")
@@ -229,8 +230,9 @@ fn activating_a_profile_should_validate_with_the_profile_loader() {
     fs::write(root.join("game/ZombieBuddy.jar"), b"jar").expect("write loader jar");
     let mut session = Session::with_env_and_settings(env(&root), Settings::default());
     session.mods[0].loader = LoaderKind::ZombieBuddy;
-    session.profiles = vec![profile("loader", "Loader", LoaderKind::ZombieBuddy, &["LoaderMod"])];
-    session.active_profile = None;
+    session.profile.profiles =
+        vec![profile("loader", "Loader", LoaderKind::ZombieBuddy, &["LoaderMod"])];
+    session.profile.active_profile = None;
     session.loader = LoaderKind::Vanilla;
 
     session.activate_profile("loader").expect("activate profile");
@@ -292,12 +294,12 @@ fn deleting_mod_files_should_remove_the_mod_from_profiles() {
     let mut session = Session::with_env(detect);
     let active = profile("active", "Active", LoaderKind::Vanilla, &["Gone", "Keep"]);
     let other = profile("other", "Other", LoaderKind::Vanilla, &["Gone"]);
-    session.profiles = vec![active, other];
-    session.active_profile = Some("active".to_owned());
+    session.profile.profiles = vec![active, other];
+    session.profile.active_profile = Some("active".to_owned());
 
     session.forget_mod_everywhere("Gone").expect("forget the deleted mod");
 
-    assert!(session.profiles.iter().all(|entry| !entry.mods.iter().any(|id| id == "Gone")));
+    assert!(session.profile.profiles.iter().all(|entry| !entry.mods.iter().any(|id| id == "Gone")));
     let text = fs::read_to_string(&path).expect("read list");
     assert!(!text.contains("mod = Gone,"));
     assert!(text.contains("mod = Keep,"));
@@ -327,7 +329,7 @@ fn activating_a_profile_without_default_txt_should_fail_and_keep_the_previous_on
     assert!(!cache.join("mods/default.txt").exists());
     let error = session.activate_profile("two").expect_err("activation needs a target");
     assert!(matches!(error, AppError::NoTarget));
-    assert_eq!(session.active_profile.as_deref(), Some("one"));
+    assert_eq!(session.profile.active_profile.as_deref(), Some("one"));
 }
 
 #[test]

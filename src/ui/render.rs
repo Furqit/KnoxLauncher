@@ -2,7 +2,10 @@ use super::*;
 
 impl KnoxApp {
     fn current_detail(&self) -> Option<String> {
-        self.detail.clone().filter(|id| self.session.mods.iter().any(|item| &item.id == id))
+        self.mods
+            .detail
+            .clone()
+            .filter(|id| self.shell.session.mods.iter().any(|item| &item.id == id))
     }
 
     fn sync_ui_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -10,51 +13,52 @@ impl KnoxApp {
         self.sync_browse_focus(cx);
 
         if self
+            .browse
             .browse_open
             .as_ref()
-            .is_some_and(|id| !self.browse_items.iter().any(|item| &item.id == id))
+            .is_some_and(|id| !self.browse.browse_items.iter().any(|item| &item.id == id))
         {
-            self.browse_open = None;
+            self.browse.browse_open = None;
         }
         let detail_id = self.current_detail();
-        let overlay_key = if self.confirm.is_some() {
+        let overlay_key = if self.shell.confirm.is_some() {
             Some("confirm".to_owned())
         } else if let Some(id) = &detail_id {
             Some(format!("detail:{id}"))
-        } else if self.blocked_dialog {
+        } else if self.mods.blocked_dialog {
             Some("blocked".to_owned())
-        } else if let Some(id) = &self.browse_open {
+        } else if let Some(id) = &self.browse.browse_open {
             Some(format!("browse:{id}"))
-        } else if self.quickfix_open {
+        } else if self.shell.quickfix_open {
             Some("quickfix".to_owned())
-        } else if self.profile_share.is_some() {
+        } else if self.profiles.profile_share.is_some() {
             Some("profile-share".to_owned())
-        } else if self.profile_dialog.is_some() {
+        } else if self.profiles.profile_dialog.is_some() {
             Some("profile".to_owned())
-        } else if self.config_edit.is_some() {
+        } else if self.config.config_edit.is_some() {
             Some("config".to_owned())
         } else {
             None
         };
-        if overlay_key != self.dialog_key {
-            let was_open = self.dialog_key.is_some();
-            self.dialog_key = overlay_key.clone();
+        if overlay_key != self.shell.dialog_key {
+            let was_open = self.shell.dialog_key.is_some();
+            self.shell.dialog_key = overlay_key.clone();
             if overlay_key.is_some() {
-                if !was_open && self.return_focus.is_none() {
-                    self.return_focus = window.focused(cx);
+                if !was_open && self.shell.return_focus.is_none() {
+                    self.shell.return_focus = window.focused(cx);
                 }
-                if self.dialog_focus.is_none() {
-                    self.dialog_focus = Some(cx.focus_handle());
+                if self.shell.dialog_focus.is_none() {
+                    self.shell.dialog_focus = Some(cx.focus_handle());
                 }
-                if let Some(handle) = self.dialog_focus.clone() {
+                if let Some(handle) = self.shell.dialog_focus.clone() {
                     window.focus(&handle, cx);
                 }
-            } else if let Some(handle) = self.return_focus.take() {
+            } else if let Some(handle) = self.shell.return_focus.take() {
                 window.focus(&handle, cx);
             }
         }
-        if self.blocked_dialog && self.session.report.can_launch() {
-            self.blocked_dialog = false;
+        if self.mods.blocked_dialog && self.shell.session.report.can_launch() {
+            self.mods.blocked_dialog = false;
         }
     }
 }
@@ -62,28 +66,28 @@ impl KnoxApp {
 impl Render for KnoxApp {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        if !self.profile_download_resumed {
-            self.profile_download_resumed = true;
-            if self.profile_download.is_some() {
+        if !self.profiles.profile_download_resumed {
+            self.profiles.profile_download_resumed = true;
+            if self.profiles.profile_download.is_some() {
                 self.resume_profile_download(cx);
             }
         }
         self.sync_ui_state(window, cx);
-        if !self.discovery_started {
-            self.discovery_started = true;
+        if !self.shell.discovery_started {
+            self.shell.discovery_started = true;
             self.rediscover(
                 |this, cx| {
-                    this.status = if this.session.install.is_none() {
+                    this.shell.status = if this.shell.session.detection.install.is_none() {
                         "No install found".to_owned()
-                    } else if this.session.report.issues.is_empty() {
+                    } else if this.shell.session.report.issues.is_empty() {
                         "Ready".to_owned()
                     } else {
-                        let issues = this.session.report.issues.len();
+                        let issues = this.shell.session.report.issues.len();
                         format!("{} attention", counted(issues, "issue needs", "issues need"))
                     };
-                    if let Some(loader) = this.session.active_profile().map(|profile| profile.loader)
+                    if let Some(loader) = this.shell.session.active_profile().map(|profile| profile.loader)
                         && loader != LoaderKind::Vanilla
-                        && !this.session.loaders.iter().any(|found| found.kind == loader)
+                        && !this.shell.session.loaders.iter().any(|found| found.kind == loader)
                     {
                         this.warn(
                             format!(
@@ -99,15 +103,15 @@ impl Render for KnoxApp {
                 cx,
             );
         }
-        if self.screen == Screen::Setup {
+        if self.shell.screen == Screen::Setup {
             let mut root = div().relative().size_full().child(self.render_setup(window, cx));
             if let Some(toast) = self.render_toast_layer(cx) {
                 root = root.child(toast);
             }
             return root.into_any_element();
         }
-        if !self.game_watch_started {
-            self.game_watch_started = true;
+        if !self.shell.game_watch_started {
+            self.shell.game_watch_started = true;
             cx.spawn(async move |this, cx| {
                 let mut delay = 5;
                 loop {
@@ -119,11 +123,11 @@ impl Render for KnoxApp {
                     let running = pid.is_some();
                     if this
                         .update(cx, |this, cx| {
-                            if this.game_running != running || this.game_pid != pid {
-                                let stopped = this.game_running && !running;
-                                this.game_running = running;
-                                this.game_pid = pid;
-                                this.session.game_running = running;
+                            if this.shell.game_running != running || this.shell.game_pid != pid {
+                                let stopped = this.shell.game_running && !running;
+                                this.shell.game_running = running;
+                                this.shell.game_pid = pid;
+                                this.shell.session.game_running = running;
                                 if stopped {
                                     this.check_loader_updates(false, false, cx);
                                 }
@@ -139,55 +143,56 @@ impl Render for KnoxApp {
             })
             .detach();
         }
-        if !self.update_started {
-            self.update_started = true;
+        if !self.updates.update_started {
+            self.updates.update_started = true;
             self.start_update_watch(cx);
         }
-        if self.browse_input.is_none() {
+        if self.browse.browse_input.is_none() {
             let input = cx.new(|cx| {
                 InputState::new(window, cx).placeholder(
                     "Search Steam Workshop by title, creator ID, tag, or Workshop ID...",
                 )
             });
-            self.browse_sub =
+            self.browse.browse_sub =
                 Some(cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| {
                     let value = state.read(cx).value().to_string();
-                    this.browse_query = value;
+                    this.browse.browse_query = value;
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.browse_search_seq = this.browse_search_seq.wrapping_add(1);
-                        this.browse_page = 1;
+                        this.browse.browse_search_seq =
+                            this.browse.browse_search_seq.wrapping_add(1);
+                        this.browse.browse_page = 1;
                         this.fetch_browse(cx);
                     } else if matches!(event, InputEvent::Change) {
                         this.schedule_browse_search(cx);
                     }
                     cx.notify();
                 }));
-            self.browse_input = Some(input);
+            self.browse.browse_input = Some(input);
         }
-        if self.screen == Screen::Config && self.config_input.is_none() {
+        if self.shell.screen == Screen::Config && self.config.config_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter configs..."));
-            self.config_sub =
+            self.config.config_sub =
                 Some(cx.subscribe_in(&input, window, |this, state, _event: &InputEvent, _, cx| {
-                    this.config_query = state.read(cx).value().to_string();
+                    this.config.config_query = state.read(cx).value().to_string();
                     cx.notify();
                 }));
-            self.config_input = Some(input);
+            self.config.config_input = Some(input);
         }
-        if self.mod_input.is_none() {
+        if self.mods.mod_input.is_none() {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("Filter installed mods by name, mod ID, author, or description...")
             });
-            self.mod_sub =
+            self.mods.mod_sub =
                 Some(cx.subscribe_in(&input, window, |this, state, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                        this.mod_query = state.read(cx).value().trim().to_lowercase();
+                        this.mods.mod_query = state.read(cx).value().trim().to_lowercase();
                         cx.notify();
                     }
                 }));
-            self.mod_input = Some(input);
+            self.mods.mod_input = Some(input);
         }
-        let content = match self.screen {
+        let content = match self.shell.screen {
             Screen::Setup => div(),
             Screen::Browse => self.render_browse(window, cx),
             Screen::Profiles => self.render_profiles(cx),
@@ -213,7 +218,7 @@ impl Render for KnoxApp {
                 }
                 if event.keystroke.key == "tab"
                     && this.modal_open()
-                    && let Some(handle) = this.dialog_focus.clone()
+                    && let Some(handle) = this.shell.dialog_focus.clone()
                 {
                     if event.keystroke.modifiers.shift {
                         window.focus_prev(cx);
@@ -249,7 +254,7 @@ impl Render for KnoxApp {
                                 .child(content);
                             if ANIMATE {
                                 page.with_animation(
-                                    format!("page-{}", self.screen.label()),
+                                    format!("page-{}", self.shell.screen.label()),
                                     Animation::new(Duration::from_millis(180))
                                         .with_easing(ease_out_quint()),
                                     |el, delta| el.opacity(delta),
@@ -283,7 +288,7 @@ impl Render for KnoxApp {
                 .with_priority(0),
             );
         }
-        let downloads_open = self.downloads_open;
+        let downloads_open = self.downloads.downloads_open;
         if let Some(popover) = self.overlay_surface(
             "menu-downloads",
             downloads_open,
@@ -292,7 +297,7 @@ impl Render for KnoxApp {
             cx,
             |this, cx| this.render_downloads_popover(cx),
         ) {
-            let bottom = if self.toast.is_some() { 132. } else { 36. };
+            let bottom = if self.shell.toast.is_some() { 132. } else { 36. };
             root = root.child(
                 deferred(
                     div().absolute().right(px(16.)).bottom(px(bottom)).w(px(380.)).child(popover),
@@ -300,7 +305,7 @@ impl Render for KnoxApp {
                 .with_priority(1),
             );
         }
-        let quickfix_open = self.quickfix_open;
+        let quickfix_open = self.shell.quickfix_open;
         if let Some(popover) = self.overlay_surface(
             "menu-quickfix",
             quickfix_open,
@@ -319,30 +324,30 @@ impl Render for KnoxApp {
         self.ensure_profile_share_input(window, cx);
         let detail_id = self.current_detail();
         if let Some(id) = detail_id.as_ref()
-            && let Some(index) = self.session.mods.iter().position(|item| &item.id == id)
+            && let Some(index) = self.shell.session.mods.iter().position(|item| &item.id == id)
         {
-            let item = &self.session.mods[index];
+            let item = &self.shell.session.mods[index];
             root = root.child(self.render_detail(item, cx));
         }
-        if self.blocked_dialog {
+        if self.mods.blocked_dialog {
             root = root.child(self.render_blocked_dialog(cx));
         }
-        if self.config_edit.is_some() {
+        if self.config.config_edit.is_some() {
             root = root.child(self.render_config_edit(cx));
         }
-        if self.profile_dialog.is_some() {
+        if self.profiles.profile_dialog.is_some() {
             root = root.child(self.render_profile_dialog(cx));
         }
-        if self.profile_share.is_some() {
+        if self.profiles.profile_share.is_some() {
             root = root.child(self.render_profile_share(cx));
         }
-        if let Some(id) = self.browse_open.clone()
-            && let Some(index) = self.browse_items.iter().position(|item| item.id == id)
+        if let Some(id) = self.browse.browse_open.clone()
+            && let Some(index) = self.browse.browse_items.iter().position(|item| item.id == id)
         {
-            let item = &self.browse_items[index];
+            let item = &self.browse.browse_items[index];
             root = root.child(self.render_workshop_detail(item, cx));
         }
-        if self.confirm.is_some() {
+        if self.shell.confirm.is_some() {
             root = root.child(self.render_confirm(cx));
         }
         if let Some(toast) = self.render_toast_layer(cx) {

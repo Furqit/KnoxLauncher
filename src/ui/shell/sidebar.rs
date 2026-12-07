@@ -6,9 +6,9 @@ impl KnoxApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let installed = self.session.mods.len();
-        let active = self.session.active_profile().map(|profile| profile.name.clone());
-        let loader = loader_label(self.session.loader);
+        let installed = self.shell.session.mods.len();
+        let active = self.shell.session.active_profile().map(|profile| profile.name.clone());
+        let loader = loader_label(self.shell.session.loader);
 
         let mut sidebar = div()
             .w(px(270.))
@@ -80,9 +80,9 @@ impl KnoxApp {
                         if !this.menu_toggle_allowed() {
                             return;
                         }
-                        let open = this.profile_menu;
+                        let open = this.profiles.profile_menu;
                         this.dismiss_menus(cx);
-                        this.profile_menu = !open;
+                        this.profiles.profile_menu = !open;
                         cx.notify();
                     }))
                     .child(
@@ -91,14 +91,12 @@ impl KnoxApp {
                             .text_color(rgb(TEXT))
                             .child(active.unwrap_or_else(|| "No profile".to_owned())),
                     )
-                    .child(icon(div(), 16.).text_color(rgb(MUTED)).child(if self.profile_menu {
-                        "unfold_less"
-                    } else {
-                        "unfold_more"
-                    })),
+                    .child(icon(div(), 16.).text_color(rgb(MUTED)).child(
+                        if self.profiles.profile_menu { "unfold_less" } else { "unfold_more" },
+                    )),
             );
 
-        if self.profile_menu {
+        if self.profiles.profile_menu {
             let mut list = div()
                 .id("profile-switcher-list")
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -112,7 +110,7 @@ impl KnoxApp {
                 .border_1()
                 .border_color(rgb(RULE))
                 .shadow_md();
-            let count = self.session.profiles.len();
+            let count = self.shell.session.profile.profiles.len();
             list = list.child(
                 div()
                     .flex()
@@ -132,9 +130,10 @@ impl KnoxApp {
                     .child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!("{count} saved"))),
             );
             let mut rows = div().flex().flex_col().gap_1().p_2();
-            for profile in &self.session.profiles {
+            for profile in &self.shell.session.profile.profiles {
                 let id = profile.id.clone();
-                let is_active = self.session.active_profile.as_deref() == Some(profile.id.as_str());
+                let is_active = self.shell.session.profile.active_profile.as_deref()
+                    == Some(profile.id.as_str());
                 let jars = self.profile_jars(profile);
                 rows = rows.child(
                     div()
@@ -157,7 +156,7 @@ impl KnoxApp {
                         .when(is_active, |el| el.bg(rgba(0x78162444)))
                         .hover(hover_surface)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            match this.session.activate_profile(&id) {
+                            match this.shell.session.activate_profile(&id) {
                                 Ok(()) => {
                                     this.dismiss_menus(cx);
                                     this.install_missing_profile_loader(cx);
@@ -205,7 +204,7 @@ impl KnoxApp {
                         }),
                 );
             }
-            if self.session.profiles.is_empty() {
+            if self.shell.session.profile.profiles.is_empty() {
                 rows = rows.child(sans(div(), 11.).text_color(rgb(MUTED)).child("No profiles yet"));
             }
             list = list.child(rows);
@@ -237,14 +236,16 @@ impl KnoxApp {
                             .text_color(rgb(ACCENT))
                             .hover(hover_surface)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.return_focus = window.focused(cx);
-                                let suggested =
-                                    format!("Profile {}", this.session.profiles.len() + 1);
-                                this.profile_rename = None;
-                                this.profile_copy = false;
-                                this.profile_input = None;
-                                this.profile_dialog = Some(suggested);
-                                this.profile_menu = false;
+                                this.shell.return_focus = window.focused(cx);
+                                let suggested = format!(
+                                    "Profile {}",
+                                    this.shell.session.profile.profiles.len() + 1
+                                );
+                                this.profiles.profile_rename = None;
+                                this.profiles.profile_copy = false;
+                                this.profiles.profile_input = None;
+                                this.profiles.profile_dialog = Some(suggested);
+                                this.profiles.profile_menu = false;
                                 this.ensure_profile_input(window, cx);
                                 cx.notify();
                             }))
@@ -269,7 +270,7 @@ impl KnoxApp {
                             .text_color(rgb(MUTED))
                             .hover(hover_surface_text)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.profile_menu = false;
+                                this.profiles.profile_menu = false;
                                 this.go(Screen::Profiles, cx);
                             }))
                             .child(icon(div(), 14.).child("layers"))
@@ -292,7 +293,7 @@ impl KnoxApp {
 
         let mut nav = div().flex().flex_col().gap_1().px_2();
         for screen in Screen::ALL {
-            let is_active = self.screen == screen;
+            let is_active = self.shell.screen == screen;
             let key = format!("nav-{}", screen.label());
             let mut item = div()
                 .id(screen.label())
@@ -317,7 +318,7 @@ impl KnoxApp {
 
             if screen == Screen::Mods {
                 item = item.child(div().flex_1()).child(
-                    mono(div(), 11.).text_color(rgb(MUTED)).child(if self.scanning {
+                    mono(div(), 11.).text_color(rgb(MUTED)).child(if self.mods.scanning {
                         "...".to_owned()
                     } else {
                         format!("{installed} mods")
@@ -341,7 +342,7 @@ impl KnoxApp {
                         .id("nav-play")
                         .tag(|| "nav-play".to_string())
                         .role(gpui_kit::Role::Button)
-                        .aria_label(if self.game_running { "Stop game" } else { "Play game" })
+                        .aria_label(if self.shell.game_running { "Stop game" } else { "Play game" })
                         .interactive()
                         .flex()
                         .items_center()
@@ -350,17 +351,17 @@ impl KnoxApp {
                         .px_3()
                         .py_2()
                         .rounded(px(6.))
-                        .bg(rgb(if self.game_running { RUST_DIM } else { BLUE }))
+                        .bg(rgb(if self.shell.game_running { RUST_DIM } else { BLUE }))
                         .text_color(rgb(INK))
                         .hover(|el| el.opacity(0.92))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if this.game_running {
+                            if this.shell.game_running {
                                 this.stop_game(cx);
                             } else {
                                 this.launch_now(window, cx);
                             }
                         }))
-                        .child(icon(div(), 18.).child(if self.game_running {
+                        .child(icon(div(), 18.).child(if self.shell.game_running {
                             "stop"
                         } else {
                             "play_arrow"
@@ -368,7 +369,7 @@ impl KnoxApp {
                         .child(
                             sans(div(), 13.)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(if self.game_running { "Stop" } else { "Play" }),
+                                .child(if self.shell.game_running { "Stop" } else { "Play" }),
                         ),
                 )
                 .child(
@@ -386,13 +387,21 @@ impl KnoxApp {
                         .py_2()
                         .rounded(px(6.))
                         .border_1()
-                        .border_color(rgb(if self.screen == Screen::Settings {
+                        .border_color(rgb(if self.shell.screen == Screen::Settings {
                             BLUE
                         } else {
                             RULE
                         }))
-                        .bg(rgb(if self.screen == Screen::Settings { BLUE_DIM } else { SIDEBAR }))
-                        .text_color(rgb(if self.screen == Screen::Settings { INK } else { MUTED }))
+                        .bg(rgb(if self.shell.screen == Screen::Settings {
+                            BLUE_DIM
+                        } else {
+                            SIDEBAR
+                        }))
+                        .text_color(rgb(if self.shell.screen == Screen::Settings {
+                            INK
+                        } else {
+                            MUTED
+                        }))
                         .hover(|el| el.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                         .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
                         .child(icon(div(), 18.).child("settings"))

@@ -13,14 +13,17 @@ mod skeleton;
 
 impl KnoxApp {
     fn browse_pager(&self, top: bool, enabled: bool, cx: &mut Context<Self>) -> Div {
-        let total_pages =
-            if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
-        let can_next = (total_pages > 0 && u64::from(self.browse_page) < total_pages)
-            || (total_pages == 0 && self.browse_items.len() == BROWSE_PAGE);
-        let page_text = if total_pages > 0 {
-            format!("Page {} of {}", self.browse_page, total_pages)
+        let total_pages = if self.browse.browse_total > 0 {
+            self.browse.browse_total.div_ceil(BROWSE_PAGE as u64)
         } else {
-            format!("Page {}", self.browse_page)
+            0
+        };
+        let can_next = (total_pages > 0 && u64::from(self.browse.browse_page) < total_pages)
+            || (total_pages == 0 && self.browse.browse_items.len() == BROWSE_PAGE);
+        let page_text = if total_pages > 0 {
+            format!("Page {} of {}", self.browse.browse_page, total_pages)
+        } else {
+            format!("Page {}", self.browse.browse_page)
         };
         let (previous, next) = if top {
             ("browse-prev-top", "browse-next-top")
@@ -31,40 +34,56 @@ impl KnoxApp {
             .flex()
             .items_center()
             .gap_3()
-            .child(self.page_button("Previous", previous, enabled && self.browse_page > 1, cx))
+            .child(self.page_button(
+                "Previous",
+                previous,
+                enabled && self.browse.browse_page > 1,
+                cx,
+            ))
             .child(sans(div(), 11.).text_color(rgb(MUTED)).child(page_text))
             .child(self.page_button("Next", next, enabled && can_next, cx))
     }
 
     pub(in crate::ui) fn sync_browse_focus(&mut self, cx: &mut Context<Self>) {
         let visible: Vec<String> = self
+            .browse
             .browse_items
             .iter()
             .filter(|item| self.browse_keeps(item))
             .map(|item| item.id.clone())
             .collect();
-        self.browse_visible.clone_from(&visible);
-        if self.browse_focus.as_deref().is_none_or(|id| !visible.iter().any(|entry| entry == id)) {
-            self.browse_focus = visible.first().cloned();
+        self.browse.browse_visible.clone_from(&visible);
+        if self
+            .browse
+            .browse_focus
+            .as_deref()
+            .is_none_or(|id| !visible.iter().any(|entry| entry == id))
+        {
+            self.browse.browse_focus = visible.first().cloned();
         }
         for id in &visible {
-            if !self.browse_handles.contains_key(id) {
-                self.browse_handles.insert(id.clone(), cx.focus_handle());
+            if !self.browse.browse_handles.contains_key(id) {
+                self.browse.browse_handles.insert(id.clone(), cx.focus_handle());
             }
         }
     }
 
     pub(in crate::ui) fn render_browse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let field = search_field(self.browse_input.as_ref(), None);
+        let field = search_field(self.browse.browse_input.as_ref(), None);
 
-        let filters_on = self.browse_filters.active_count();
-        let total_pages =
-            if self.browse_total > 0 { self.browse_total.div_ceil(BROWSE_PAGE as u64) } else { 0 };
-        let paging = self.browse_total > 0 || self.browse_page > 1 || !self.browse_items.is_empty();
-        let page_text = if total_pages > 0 {
-            format!("Page {} of {}", self.browse_page, total_pages)
+        let filters_on = self.browse.browse_filters.active_count();
+        let total_pages = if self.browse.browse_total > 0 {
+            self.browse.browse_total.div_ceil(BROWSE_PAGE as u64)
         } else {
-            format!("Page {}", self.browse_page)
+            0
+        };
+        let paging = self.browse.browse_total > 0
+            || self.browse.browse_page > 1
+            || !self.browse.browse_items.is_empty();
+        let page_text = if total_pages > 0 {
+            format!("Page {} of {}", self.browse.browse_page, total_pages)
+        } else {
+            format!("Page {}", self.browse.browse_page)
         };
         let toolbar = div()
             .flex()
@@ -76,38 +95,38 @@ impl KnoxApp {
                 "browse-control:browse-sort:sort",
                 BROWSE_SORTS
                     .iter()
-                    .find(|(sort, _)| *sort == self.browse_sort)
+                    .find(|(sort, _)| *sort == self.browse.browse_sort)
                     .map_or("Top rated", |(_, label)| *label),
-                self.browse_sort_open,
+                self.browse.browse_sort_open,
                 cx.listener(|this, _, _, cx| {
                     if !this.menu_toggle_allowed() {
                         return;
                     }
-                    this.browse_sort_open = !this.browse_sort_open;
-                    this.browse_filters_open = false;
+                    this.browse.browse_sort_open = !this.browse.browse_sort_open;
+                    this.browse.browse_filters_open = false;
                     cx.notify();
                 }),
             ))
             .child(self.filters_button(
                 "browse-filters-toggle",
-                self.browse_filters_open,
+                self.browse.browse_filters_open,
                 filters_on,
                 cx,
                 |this, cx| {
                     if !this.menu_toggle_allowed() {
                         return;
                     }
-                    let open = this.browse_filters_open;
+                    let open = this.browse.browse_filters_open;
                     this.dismiss_menus(cx);
                     if !open {
-                        this.browse_pending = Some(this.browse_filters.clone());
+                        this.browse.browse_pending = Some(this.browse.browse_filters.clone());
                     }
-                    this.browse_filters_open = !open;
+                    this.browse.browse_filters_open = !open;
                     cx.notify();
                 },
             ));
 
-        let loading = self.browse_loading;
+        let loading = self.browse.browse_loading;
         let mut page = div().relative().w_full().flex().flex_col().gap_5().child(toolbar);
         page = page.child(
             div()
@@ -121,13 +140,13 @@ impl KnoxApp {
                             "{}, {}",
                             BROWSE_SORTS
                                 .iter()
-                                .find(|(sort, _)| *sort == self.browse_sort)
+                                .find(|(sort, _)| *sort == self.browse.browse_sort)
                                 .map_or("Top rated", |(_, label)| *label),
                             counted(
-                                if self.browse_total > 0 {
-                                    self.browse_total as usize
+                                if self.browse.browse_total > 0 {
+                                    self.browse.browse_total as usize
                                 } else {
-                                    self.browse_items.len()
+                                    self.browse.browse_items.len()
                                 },
                                 "result",
                                 "results"
@@ -152,10 +171,10 @@ impl KnoxApp {
         }
 
         let items: Vec<&workshop::WorkshopItem> =
-            self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
+            self.browse.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
 
         if items.is_empty() {
-            let filtered = self.browse_filters.active_count() > 0;
+            let filtered = self.browse.browse_filters.active_count() > 0;
             let mut empty = empty_state(
                 if filtered {
                     "No mods match these filters."
@@ -185,20 +204,23 @@ impl KnoxApp {
             let mut grid = div().grid().grid_cols(grid_columns(window)).gap_4();
             for &item in &items {
                 let installed = self.workshop_installed(&item.id);
-                let has_update = installed && self.browse_updates.contains(&item.id);
+                let has_update = installed && self.browse.browse_updates.contains(&item.id);
                 let downloading = self
+                    .downloads
                     .download
                     .as_ref()
                     .filter(|download| download.id == item.id)
                     .map(|download| percent(download.done, download.total));
                 let id = item.id.clone();
-                let tabbable = self.browse_focus.as_deref() == Some(item.id.as_str());
-                let focus = self.browse_handles.get(&item.id).cloned().expect("browse card focus");
-                let preview = self.browse_previews.get(&item.id).cloned();
+                let tabbable = self.browse.browse_focus.as_deref() == Some(item.id.as_str());
+                let focus =
+                    self.browse.browse_handles.get(&item.id).cloned().expect("browse card focus");
+                let preview = self.browse.browse_previews.get(&item.id).cloned();
                 let display_title = workshop::display_title(item);
                 let display_creator = workshop::display_creator(item);
                 let mut cover = card_cover(preview, &display_title, 34., 0x78162488);
-                let queued = self.download_queue.iter().any(|(queued, _, _)| queued == &item.id);
+                let queued =
+                    self.downloads.download_queue.iter().any(|(queued, _, _)| queued == &item.id);
                 let status = if let Some(pct) = downloading {
                     Some((format!("Downloading {pct:.0}%"), 0x420e16, 0xffdada))
                 } else if queued {
@@ -257,12 +279,15 @@ impl KnoxApp {
                                 if !matches!(key, "left" | "right" | "up" | "down") {
                                     return;
                                 }
-                                let Some(current) =
-                                    this.browse_visible.iter().position(|entry| entry == &key_id)
+                                let Some(current) = this
+                                    .browse
+                                    .browse_visible
+                                    .iter()
+                                    .position(|entry| entry == &key_id)
                                 else {
                                     return;
                                 };
-                                let len = this.browse_visible.len();
+                                let len = this.browse.browse_visible.len();
                                 let step = grid_columns(window) as usize;
                                 let next = match key {
                                     "left" => current.checked_sub(1),
@@ -274,9 +299,9 @@ impl KnoxApp {
                                 let Some(next) = next else {
                                     return;
                                 };
-                                let target = this.browse_visible[next].clone();
-                                this.browse_focus = Some(target.clone());
-                                if let Some(handle) = this.browse_handles.get(&target) {
+                                let target = this.browse.browse_visible[next].clone();
+                                this.browse.browse_focus = Some(target.clone());
+                                if let Some(handle) = this.browse.browse_handles.get(&target) {
                                     window.focus(handle, cx);
                                 }
                                 cx.stop_propagation();
@@ -284,7 +309,7 @@ impl KnoxApp {
                             }
                         }))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.browse_focus = Some(id.clone());
+                            this.browse.browse_focus = Some(id.clone());
                             this.open_workshop_item(id.clone(), cx);
                         }))
                         .flex()
@@ -426,7 +451,7 @@ impl KnoxApp {
                 );
             }
             page = page.child(surface_in(
-                format!("grid-browse-{}", self.grid_generation),
+                format!("grid-browse-{}", self.mods.grid_generation),
                 180,
                 6.,
                 grid,
@@ -435,7 +460,7 @@ impl KnoxApp {
         if paging {
             page = page.child(self.browse_pager(false, true, cx));
         }
-        if self.browse_filters_open {
+        if self.browse.browse_filters_open {
             page = page.child(
                 deferred(surface_in(
                     "menu-browse-filters",
@@ -450,7 +475,7 @@ impl KnoxApp {
                 ))
                 .with_priority(1),
             );
-        } else if self.browse_sort_open {
+        } else if self.browse.browse_sort_open {
             page = page.child(
                 deferred(surface_in(
                     "menu-browse-sort",

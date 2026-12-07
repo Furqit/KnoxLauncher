@@ -7,13 +7,13 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let installed = self.workshop_installed(&item.id);
-        let has_update = installed && self.browse_updates.contains(&item.id);
+        let has_update = installed && self.browse.browse_updates.contains(&item.id);
         let display_title = workshop::display_title(item);
         let display_creator = workshop::display_creator(item);
         let loader = self.mod_for_workshop(&item.id).map(|entry| entry.loader);
         let steam = workshop::steam_url(&item.id);
         let page = workshop::page_url(&item.id);
-        let preview = self.browse_previews.get(&item.id).cloned();
+        let preview = self.browse.browse_previews.get(&item.id).cloned();
         let updated = if item.time_updated == 0 {
             "Unknown".to_owned()
         } else {
@@ -106,7 +106,7 @@ impl KnoxApp {
         let close = close_button(
             "workshop-close",
             cx.listener(|this, _, _, cx| {
-                this.browse_open = None;
+                this.browse.browse_open = None;
                 cx.notify();
             }),
         );
@@ -166,7 +166,7 @@ impl KnoxApp {
                     }),
             );
 
-        let loading = self.browse_detail_loading.as_deref() == Some(item.id.as_str());
+        let loading = self.browse.browse_detail_loading.as_deref() == Some(item.id.as_str());
         let body = if loading {
             div()
                 .flex()
@@ -179,9 +179,9 @@ impl KnoxApp {
         } else {
             let entity = cx.entity();
             workshop_body::view(
-                &self.browse_blocks,
-                &self.browse_images,
-                self.workshop_link_hover.as_ref(),
+                &self.browse.browse_blocks,
+                &self.browse.browse_images,
+                self.mods.workshop_link_hover.as_ref(),
                 &entity,
             )
             .into_any_element()
@@ -230,14 +230,14 @@ impl KnoxApp {
                     .child(body),
             );
 
-        let focus = self.dialog_focus.clone().expect("dialog focus");
+        let focus = self.shell.dialog_focus.clone().expect("dialog focus");
         modal(
             "workshop",
             960.,
             Some(680.),
             &focus,
             cx.listener(|this, _, _, cx| {
-                this.browse_open = None;
+                this.browse.browse_open = None;
                 cx.notify();
             }),
             move |dialog| {
@@ -267,7 +267,7 @@ impl KnoxApp {
                                     .text_color(rgb(MUTED))
                                     .hover(hover_surface)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        match this.session.reload() {
+                                        match this.shell.session.reload() {
                                             Ok(()) => {
                                                 this.refresh_session_caches();
                                                 this.message("Mods refreshed", cx)

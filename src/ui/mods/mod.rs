@@ -5,24 +5,28 @@ use super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn mod_workshop_id(&self, item: &InstalledMod) -> Option<u64> {
-        self.workshop_index.workshop_for(&item.id)
+        self.shell.workshop_index.workshop_for(&item.id)
     }
 
     pub(in crate::ui) fn mod_for_workshop(&self, workshop_id: &str) -> Option<&InstalledMod> {
-        self.session.mods.iter().find(|item| self.workshop_index.matches(item, workshop_id))
+        self.shell
+            .session
+            .mods
+            .iter()
+            .find(|item| self.shell.workshop_index.matches(item, workshop_id))
     }
 
     pub(in crate::ui) fn workshop_installed(&self, workshop_id: &str) -> bool {
-        self.workshop_index.contains(workshop_id)
+        self.shell.workshop_index.contains(workshop_id)
     }
 
     pub(in crate::ui) fn unlink_workshop_match(&mut self, mod_id: &str, cx: &mut Context<Self>) {
-        if self.mod_matched.remove(mod_id).is_none() {
+        if self.mods.mod_matched.remove(mod_id).is_none() {
             return;
         }
-        workshop::save_mod_matches(&self.mod_matched);
-        self.mod_updates_checked = false;
-        self.mod_updates_failed = false;
+        workshop::save_mod_matches(&self.mods.mod_matched);
+        self.mods.mod_updates_checked = false;
+        self.mods.mod_updates_failed = false;
         self.refresh_mod_caches();
         self.refresh_mod_updates(cx);
         self.message("Workshop match removed", cx);
@@ -30,16 +34,17 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn start_mod_matching(&mut self, cx: &mut Context<Self>) {
-        if self.mod_matches_checked {
+        if self.mods.mod_matches_checked {
             return;
         }
-        self.mod_matches_checked = true;
-        if !self.mod_matches_loaded {
-            self.mod_matched = workshop::load_mod_matches();
-            self.mod_matches_loaded = true;
+        self.mods.mod_matches_checked = true;
+        if !self.mods.mod_matches_loaded {
+            self.mods.mod_matched = workshop::load_mod_matches();
+            self.mods.mod_matches_loaded = true;
             self.refresh_mod_caches();
         }
         let pending: Vec<(String, String)> = self
+            .shell
             .session
             .mods
             .iter()
@@ -81,11 +86,11 @@ impl KnoxApp {
                     return;
                 }
                 for (id, workshop_id) in matches {
-                    this.mod_matched.insert(id, workshop_id);
+                    this.mods.mod_matched.insert(id, workshop_id);
                 }
-                workshop::save_mod_matches(&this.mod_matched);
-                this.mod_updates_checked = false;
-                this.mod_updates_failed = false;
+                workshop::save_mod_matches(&this.mods.mod_matched);
+                this.mods.mod_updates_checked = false;
+                this.mods.mod_updates_failed = false;
                 this.refresh_mod_caches();
                 this.refresh_mod_updates(cx);
                 cx.notify();
@@ -95,61 +100,62 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn refresh_mod_updates(&mut self, cx: &mut Context<Self>) {
-        if self.mod_updates_checked || self.mod_updates_failed {
+        if self.mods.mod_updates_checked || self.mods.mod_updates_failed {
             return;
         }
-        self.mod_updates_checked = true;
+        self.mods.mod_updates_checked = true;
         let ids: Vec<String> = self
+            .shell
             .session
             .mods
             .iter()
             .filter(|item| {
                 matches!(
-                    self.workshop_index.source_for(&item.id),
+                    self.shell.workshop_index.source_for(&item.id),
                     Some(crate::mods::MatchSource::Direct | crate::mods::MatchSource::Manual)
                 )
             })
             .filter_map(|item| self.mod_workshop_id(item).map(|id| id.to_string()))
             .collect();
         if ids.is_empty() {
-            self.mod_updates.clear();
-            self.mod_subscribers.clear();
+            self.mods.mod_updates.clear();
+            self.mods.mod_subscribers.clear();
             return;
         }
-        self.mod_updates_seq = self.mod_updates_seq.wrapping_add(1);
-        let seq = self.mod_updates_seq;
+        self.mods.mod_updates_seq = self.mods.mod_updates_seq.wrapping_add(1);
+        let seq = self.mods.mod_updates_seq;
         cx.spawn(async move |this, cx| {
             let details =
                 cx.background_executor().spawn(async move { workshop::details(&ids) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.mod_updates_seq != seq {
+                if this.mods.mod_updates_seq != seq {
                     return;
                 }
                 match details {
                     Ok(items) => {
-                        this.mod_updates.clear();
-                        this.mod_subscribers.clear();
-                        this.mod_tags.clear();
-                        this.mod_creators.clear();
-                        this.mod_workshop_details.clear();
+                        this.mods.mod_updates.clear();
+                        this.mods.mod_subscribers.clear();
+                        this.mods.mod_tags.clear();
+                        this.mods.mod_creators.clear();
+                        this.mods.mod_workshop_details.clear();
                         let times = workshop::installed_times();
                         let previews = items.clone();
                         let mut pending_creators: Vec<(String, String)> = Vec::new();
                         for item in items {
                             if this.workshop_updated(&item, &times) {
-                                this.mod_updates.insert(item.id.clone());
+                                this.mods.mod_updates.insert(item.id.clone());
                             }
-                            this.mod_subscribers.insert(item.id.clone(), item.subscriptions);
-                            this.mod_tags.insert(item.id.clone(), item.tags.clone());
+                            this.mods.mod_subscribers.insert(item.id.clone(), item.subscriptions);
+                            this.mods.mod_tags.insert(item.id.clone(), item.tags.clone());
                             let creator = item.creator_name.clone().filter(|name| !name.is_empty());
                             if creator.is_none() && !item.creator.is_empty() {
                                 pending_creators.push((item.id.clone(), item.creator.clone()));
                             }
-                            this.mod_creators.insert(
+                            this.mods.mod_creators.insert(
                                 item.id.clone(),
                                 creator.unwrap_or_else(|| item.creator.clone()),
                             );
-                            this.mod_workshop_details.insert(item.id.clone(), item.clone());
+                            this.mods.mod_workshop_details.insert(item.id.clone(), item.clone());
                         }
                         if !pending_creators.is_empty() {
                             let pending_for_lookup = pending_creators.clone();
@@ -192,7 +198,9 @@ impl KnoxApp {
                                         if let Some((_, Some(name))) =
                                             names.iter().find(|(id, _)| id == &creator_id)
                                         {
-                                            this.mod_creators.insert(workshop_id, name.clone());
+                                            this.mods
+                                                .mod_creators
+                                                .insert(workshop_id, name.clone());
                                             changed = true;
                                         }
                                     }
@@ -216,11 +224,11 @@ impl KnoxApp {
                         cx.notify();
                     }
                     Err(_) => {
-                        this.mod_updates_checked = false;
-                        this.mod_updates_failed = true;
+                        this.mods.mod_updates_checked = false;
+                        this.mods.mod_updates_failed = true;
                     }
                 }
-                this.mod_generation = this.mod_generation.wrapping_add(1);
+                this.mods.mod_generation = this.mods.mod_generation.wrapping_add(1);
                 cx.notify();
             });
         })
@@ -228,40 +236,42 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn refresh_mod_caches(&mut self) {
-        self.mod_generation = self.mod_generation.wrapping_add(1);
-        self.mod_view = None;
-        self.session_revision = self.session.revision;
-        self.workshop_index =
-            crate::mods::WorkshopIndex::build(&self.session.mods, &self.mod_matched);
-        self.enabled_ids = self
+        self.mods.mod_generation = self.mods.mod_generation.wrapping_add(1);
+        self.mods.mod_view = None;
+        self.mods.session_revision = self.shell.session.revision;
+        self.shell.workshop_index =
+            crate::mods::WorkshopIndex::build(&self.shell.session.mods, &self.mods.mod_matched);
+        self.mods.enabled_ids = self
+            .shell
             .session
             .list
             .as_ref()
             .map(|list| list.mods.iter().cloned().collect())
             .unwrap_or_default();
-        self.enabled_count = enabled_count(self.session.list.as_ref(), &self.session.mods);
-        self.mod_search.clear();
-        self.mod_recent.clear();
-        self.mod_covers.clear();
+        self.mods.enabled_count =
+            enabled_count(self.shell.session.list.as_ref(), &self.shell.session.mods);
+        self.mods.mod_search.clear();
+        self.mods.mod_recent.clear();
+        self.mods.mod_covers.clear();
         let by_id: std::collections::HashMap<&str, &InstalledMod> =
-            self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
-        self.profile_jars.clear();
-        for profile in &self.session.profiles {
+            self.shell.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+        self.mods.profile_jars.clear();
+        for profile in &self.shell.session.profile.profiles {
             let jars = profile
                 .mods
                 .iter()
                 .filter_map(|id| by_id.get(id.as_str()))
                 .map(|item| item.jars.len())
                 .sum();
-            self.profile_jars.insert(profile.id.clone(), jars);
+            self.mods.profile_jars.insert(profile.id.clone(), jars);
         }
-        for item in &self.session.mods {
+        for item in &self.shell.session.mods {
             let stamp = std::fs::metadata(&item.dir)
                 .and_then(|meta| meta.modified())
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |elapsed| elapsed.as_secs());
-            self.mod_recent.insert(item.id.clone(), stamp);
+            self.mods.mod_recent.insert(item.id.clone(), stamp);
             let search = format!(
                 "{} {} {} {}",
                 item.name,
@@ -270,19 +280,19 @@ impl KnoxApp {
                 item.description.as_deref().unwrap_or_default()
             )
             .to_lowercase();
-            self.mod_search.insert(item.id.clone(), search);
+            self.mods.mod_search.insert(item.id.clone(), search);
             let cover = self
                 .mod_workshop_id(item)
                 .and_then(|workshop| workshop::display_thumbnail(&workshop.to_string()))
                 .or_else(|| poster_of(item));
             if let Some(cover) = cover {
-                self.mod_covers.insert(item.id.clone(), cover);
+                self.mods.mod_covers.insert(item.id.clone(), cover);
             }
         }
     }
 
     pub(in crate::ui) fn sync_session_derived(&mut self) {
-        if self.session_revision != self.session.revision {
+        if self.mods.session_revision != self.shell.session.revision {
             self.refresh_mod_caches();
         }
     }
@@ -292,20 +302,20 @@ impl KnoxApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if !self.mod_updates_checked {
+        if !self.mods.mod_updates_checked {
             self.refresh_mod_updates(cx);
         }
-        let filters = &self.mod_filters;
+        let filters = &self.mods.mod_filters;
         let status = filters.status;
         let source = filters.source;
         let mod_type = filters.loader;
-        let query = self.mod_query.clone();
+        let query = self.mods.mod_query.clone();
         let show_disabled = filters.show_disabled;
         let jar_filter = filters.jar;
         let config_filter = filters.config;
         let key = ModViewKey {
             query: query.clone(),
-            sort: self.mod_sort,
+            sort: self.mods.mod_sort,
             status,
             source,
             loader: mod_type,
@@ -314,40 +324,42 @@ impl KnoxApp {
             jar: jar_filter,
             config: config_filter,
             show_disabled,
-            profile_only: self.mod_profile_only,
-            generation: self.mod_generation,
+            profile_only: self.mods.mod_profile_only,
+            generation: self.mods.mod_generation,
         };
-        let cached = self.mod_view.as_ref().is_some_and(|(existing, _)| existing == &key);
+        let cached = self.mods.mod_view.as_ref().is_some_and(|(existing, _)| existing == &key);
         let ordered: Vec<String> = if cached {
-            match self.mod_view.take() {
+            match self.mods.mod_view.take() {
                 Some((existing, ids)) => {
-                    self.mod_view = Some((existing, ids.clone()));
+                    self.mods.mod_view = Some((existing, ids.clone()));
                     ids
                 }
                 None => Vec::new(),
             }
         } else {
             let config_ids: Vec<String> = self
+                .config
                 .config_mods
                 .as_ref()
                 .map(|settings| {
                     settings.options.iter().map(|option| option.mod_id.clone()).collect()
                 })
                 .unwrap_or_default();
-            let enabled_ids = &self.enabled_ids;
+            let enabled_ids = &self.mods.enabled_ids;
             let by_id: std::collections::HashMap<&str, &InstalledMod> =
-                self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+                self.shell.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
             let profile_mods: Option<std::collections::HashSet<&str>> = self
+                .shell
                 .session
                 .active_profile()
                 .map(|profile| profile.mods.iter().map(String::as_str).collect());
-            let profile_only = self.mod_profile_only;
+            let profile_only = self.mods.mod_profile_only;
             let updates_only = filters.updates_only;
             let categories = filters.categories.clone();
-            let tags = &self.mod_tags;
-            let updates = &self.mod_updates;
-            let search = &self.mod_search;
-            let workshop_index = &self.workshop_index;
+            let tags = &self.mods.mod_tags;
+            let updates = &self.mods.mod_updates;
+            let search = &self.mods.mod_search;
+            let workshop_index = &self.shell.workshop_index;
             let keeps = |item: &InstalledMod| {
                 mod_type.keeps(item)
                     && (!profile_only
@@ -377,6 +389,7 @@ impl KnoxApp {
             };
 
             let mut enabled_items: Vec<&InstalledMod> = self
+                .shell
                 .session
                 .list
                 .as_ref()
@@ -389,6 +402,7 @@ impl KnoxApp {
                 })
                 .unwrap_or_default();
             let mut disabled_items: Vec<&InstalledMod> = self
+                .shell
                 .session
                 .mods
                 .iter()
@@ -396,13 +410,13 @@ impl KnoxApp {
                 .collect();
             disabled_items.sort_by(|left, right| left.id.cmp(&right.id));
 
-            match self.mod_sort {
+            match self.mods.mod_sort {
                 ModSort::Name => {
                     enabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
                     disabled_items.sort_by_cached_key(|item| item.name.to_lowercase());
                 }
                 ModSort::Recent => {
-                    let recent = &self.mod_recent;
+                    let recent = &self.mods.mod_recent;
                     let stamp = |item: &InstalledMod| recent.get(&item.id).copied().unwrap_or(0);
                     enabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
                     disabled_items.sort_by_key(|item| std::cmp::Reverse(stamp(item)));
@@ -415,49 +429,50 @@ impl KnoxApp {
                 .map(|item| item.id.clone())
                 .chain(disabled_items.iter().map(|item| item.id.clone()))
                 .collect();
-            self.mod_view = Some((key, ids.clone()));
+            self.mods.mod_view = Some((key, ids.clone()));
             ids
         };
-        self.mod_visible.clone_from(&ordered);
-        let visible = self.mod_visible.clone();
+        self.mods.mod_visible.clone_from(&ordered);
+        let visible = self.mods.mod_visible.clone();
         if self
+            .mods
             .mod_focus
             .as_deref()
             .is_none_or(|id| !visible.iter().any(|entry| entry.as_str() == id))
         {
-            self.mod_focus = visible.first().cloned();
+            self.mods.mod_focus = visible.first().cloned();
         }
         for id in &visible {
-            if !self.mod_handles.contains_key(id) {
-                self.mod_handles.insert(id.clone(), cx.focus_handle());
+            if !self.mods.mod_handles.contains_key(id) {
+                self.mods.mod_handles.insert(id.clone(), cx.focus_handle());
             }
         }
-        let active_filters = self.mod_filters.active_count();
+        let active_filters = self.mods.mod_filters.active_count();
 
         let mut page = div().w_full().flex().flex_col().gap_5();
 
-        let search = search_field(self.mod_input.as_ref(), Some(280.));
+        let search = search_field(self.mods.mod_input.as_ref(), Some(280.));
 
         let filters_button = self.filters_button(
             "filters-toggle",
-            self.filters_open,
+            self.mods.filters_open,
             active_filters,
             cx,
             |this, cx| {
                 if !this.menu_toggle_allowed() {
                     return;
                 }
-                let open = this.filters_open;
+                let open = this.mods.filters_open;
                 this.dismiss_menus(cx);
                 if !open {
-                    this.mod_pending = Some(this.mod_filters.clone());
+                    this.mods.mod_pending = Some(this.mods.mod_filters.clone());
                 }
-                this.filters_open = !open;
+                this.mods.filters_open = !open;
                 cx.notify();
             },
         );
 
-        page = page.child(if self.mod_selected.is_empty() {
+        page = page.child(if self.mods.mod_selected.is_empty() {
             div()
                 .relative()
                 .flex()
@@ -467,14 +482,14 @@ impl KnoxApp {
                 .child(sort_button(
                     "mods-sort-button",
                     "mods-sort-button",
-                    self.mod_sort.label(),
-                    self.mod_sort_menu,
+                    self.mods.mod_sort.label(),
+                    self.mods.mod_sort_menu,
                     cx.listener(|this, _, _, cx| {
                         if !this.menu_toggle_allowed() {
                             return;
                         }
-                        this.mod_sort_menu = !this.mod_sort_menu;
-                        this.filters_open = false;
+                        this.mods.mod_sort_menu = !this.mods.mod_sort_menu;
+                        this.mods.filters_open = false;
                         cx.notify();
                     }),
                 ))
@@ -484,7 +499,7 @@ impl KnoxApp {
             self.render_mod_selection_bar(cx)
         });
 
-        if self.scanning {
+        if self.mods.scanning {
             page = page.child(
                 div()
                     .flex()
@@ -514,11 +529,12 @@ impl KnoxApp {
             return page;
         }
 
-        let profile_empty = self.mod_profile_only && self.session.active_profile().is_some();
+        let profile_empty =
+            self.mods.mod_profile_only && self.shell.session.active_profile().is_some();
 
         if ordered.is_empty() {
             let mut empty = empty_state(
-                if self.session.install.is_none() {
+                if self.shell.session.detection.install.is_none() {
                     "No Project Zomboid install found."
                 } else if profile_empty {
                     "This profile has no mods yet."
@@ -540,7 +556,7 @@ impl KnoxApp {
                         .text_color(rgb(ACCENT))
                         .hover(hover_text)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.mod_profile_only = false;
+                            this.mods.mod_profile_only = false;
                             cx.notify();
                         }))
                         .child("Show all installed"),
@@ -554,12 +570,12 @@ impl KnoxApp {
                         .text_color(rgb(ACCENT))
                         .hover(hover_text)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(input) = this.mod_input.as_ref() {
+                            if let Some(input) = this.mods.mod_input.as_ref() {
                                 input.update(cx, |state, cx| {
                                     state.set_value("", window, cx);
                                 });
                             }
-                            this.mod_pending = Some(ModFilters::default());
+                            this.mods.mod_pending = Some(ModFilters::default());
                             this.apply_mod_filters(cx);
                         }))
                         .child("Reset filters"),
@@ -568,8 +584,9 @@ impl KnoxApp {
             page = page.child(empty);
         } else {
             let by_id: std::collections::HashMap<&str, &InstalledMod> =
-                self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
+                self.shell.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
             let order_by_id: std::collections::HashMap<&str, usize> = self
+                .shell
                 .session
                 .list
                 .as_ref()
@@ -577,7 +594,7 @@ impl KnoxApp {
                     list.mods.iter().enumerate().map(|(index, id)| (id.as_str(), index)).collect()
                 })
                 .unwrap_or_default();
-            let enabled_ids = &self.enabled_ids;
+            let enabled_ids = &self.mods.enabled_ids;
             let mut grid = div().grid().grid_cols(grid_columns(window)).gap_4();
             let mut index = 0usize;
             for id in &ordered {
@@ -587,31 +604,36 @@ impl KnoxApp {
                 let enabled = enabled_ids.contains(id.as_str());
                 let order = if enabled { order_by_id.get(id.as_str()).copied() } else { None };
                 index += 1;
-                let tabbable = self.mod_focus.as_deref() == Some(item.id.as_str());
-                let focus = self.mod_handles.get(&item.id).cloned().expect("mod card focus");
+                let tabbable = self.mods.mod_focus.as_deref() == Some(item.id.as_str());
+                let focus = self.mods.mod_handles.get(&item.id).cloned().expect("mod card focus");
                 grid = grid.child(
                     self.render_mod_card_new(item, enabled, order, index, &focus, tabbable, cx),
                 );
             }
             page = page
-                .child(surface_in(format!("grid-mods-{}", self.grid_generation), 180, 6., grid))
+                .child(surface_in(
+                    format!("grid-mods-{}", self.mods.grid_generation),
+                    180,
+                    6.,
+                    grid,
+                ))
                 .relative();
         }
         let mut page = page;
-        if self.mod_sort_menu {
+        if self.mods.mod_sort_menu {
             let mut options = menu_surface("mod-sort-menu", 200.).top(px(48.)).right(px(0.));
             for candidate in ModSort::ALL {
-                let active = self.mod_sort == candidate;
+                let active = self.mods.mod_sort == candidate;
                 options = options.child(sort_option(
                     "mods-sort-option",
                     candidate.label(),
                     active,
                     cx.listener(move |this, _, _, cx| {
-                        this.mod_sort = candidate;
+                        this.mods.mod_sort = candidate;
                         if candidate == ModSort::Recent {
                             this.refresh_mod_caches();
                         }
-                        this.mod_sort_menu = false;
+                        this.mods.mod_sort_menu = false;
                         cx.notify();
                     }),
                 ));
@@ -619,7 +641,7 @@ impl KnoxApp {
             page = page
                 .child(deferred(surface_in("menu-mod-sort", 170, -6., options)).with_priority(1));
         }
-        if self.filters_open {
+        if self.mods.filters_open {
             page = page.child(
                 deferred(surface_in(
                     "menu-mod-filters",
@@ -639,7 +661,7 @@ impl KnoxApp {
     }
 
     fn mod_scope_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = if self.mod_profile_only { "This profile" } else { "All installed" };
+        let label = if self.mods.mod_profile_only { "This profile" } else { "All installed" };
         let key = format!("mods-scope:{label}");
         div()
             .id("mods-scope")
@@ -655,12 +677,12 @@ impl KnoxApp {
             .py_2()
             .rounded(px(4.))
             .border_1()
-            .border_color(rgb(if self.mod_profile_only { BLUE } else { RULE }))
+            .border_color(rgb(if self.mods.mod_profile_only { BLUE } else { RULE }))
             .bg(rgb(CARD))
-            .text_color(rgb(if self.mod_profile_only { TEXT } else { MUTED }))
+            .text_color(rgb(if self.mods.mod_profile_only { TEXT } else { MUTED }))
             .hover(hover_surface)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.mod_profile_only = !this.mod_profile_only;
+                this.mods.mod_profile_only = !this.mods.mod_profile_only;
                 cx.notify();
             }))
             .child(sans(div(), 11.).child(label))
@@ -676,7 +698,7 @@ impl KnoxApp {
             .child(
                 sans(div(), 12.)
                     .text_color(rgb(TEXT))
-                    .child(format!("{} selected", self.mod_selected.len())),
+                    .child(format!("{} selected", self.mods.mod_selected.len())),
             )
             .child(
                 div()
@@ -769,25 +791,25 @@ impl KnoxApp {
     }
 
     fn select_all_mods(&mut self, cx: &mut Context<Self>) {
-        self.mod_selected = self.mod_visible.iter().cloned().collect();
+        self.mods.mod_selected = self.mods.mod_visible.iter().cloned().collect();
         cx.notify();
     }
 
     pub(in crate::ui) fn clear_mod_selection(&mut self, cx: &mut Context<Self>) {
-        self.mod_selected.clear();
+        self.mods.mod_selected.clear();
         cx.notify();
     }
 
     fn toggle_mod_selected(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.mod_selected.insert(id.to_owned()) {
-            self.mod_selected.remove(id);
+        if !self.mods.mod_selected.insert(id.to_owned()) {
+            self.mods.mod_selected.remove(id);
         }
         cx.notify();
     }
 
     fn enable_selected_mods(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
-        match self.session.enable_compatible(&ids) {
+        let ids: Vec<String> = self.mods.mod_selected.iter().cloned().collect();
+        match self.shell.session.enable_compatible(&ids) {
             Ok(count) => {
                 self.message(format!("Enabled {}", counted(count, "mod", "mods")), cx);
                 self.clear_mod_selection(cx);
@@ -799,8 +821,8 @@ impl KnoxApp {
     }
 
     fn disable_selected_mods(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
-        match self.session.disable_mods(&ids) {
+        let ids: Vec<String> = self.mods.mod_selected.iter().cloned().collect();
+        match self.shell.session.disable_mods(&ids) {
             Ok(count) => {
                 self.message(format!("Disabled {}", counted(count, "mod", "mods")), cx);
                 self.clear_mod_selection(cx);

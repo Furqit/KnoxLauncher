@@ -3,25 +3,29 @@ use super::*;
 impl KnoxApp {
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let game_value = self
+            .shell
             .session
+            .detection
             .install
             .as_ref()
             .map_or_else(String::new, |install| install.game_dir.display().to_string());
         let cache_value = self
+            .shell
             .session
+            .detection
             .install
             .as_ref()
             .map_or_else(String::new, |install| install.cache_dir.display().to_string());
-        if self.settings_game_input.is_none() {
-            self.settings_game_input =
+        if self.shell.settings_game_input.is_none() {
+            self.shell.settings_game_input =
                 Some(cx.new(|cx| InputState::new(window, cx).default_value(game_value)));
         }
-        if self.settings_cache_input.is_none() {
-            self.settings_cache_input =
+        if self.shell.settings_cache_input.is_none() {
+            self.shell.settings_cache_input =
                 Some(cx.new(|cx| InputState::new(window, cx).default_value(cache_value)));
         }
-        let install = self.session.install.as_ref();
-        let steamcmd_path = self.steamcmd_path.clone();
+        let install = self.shell.session.detection.install.as_ref();
+        let steamcmd_path = self.downloads.steamcmd_path.clone();
         let steamcmd_ready = steamcmd_path.is_some();
 
         let folders = div()
@@ -70,12 +74,12 @@ impl KnoxApp {
                     )
                     .child(
                         Switch::new(("settings-switch".into(), "minimize".to_owned()))
-                            .checked(self.session.settings.minimize_on_launch)
+                            .checked(self.shell.session.profile.settings.minimize_on_launch)
                             .label("Minimize launcher when the game starts")
                             .color(rgb(BLUE))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.session.settings.minimize_on_launch = *checked;
-                                if let Err(error) = this.session.settings.save() {
+                                this.shell.session.profile.settings.minimize_on_launch = *checked;
+                                if let Err(error) = this.shell.session.profile.settings.save() {
                                     this.fail("Could not save settings", &error, cx);
                                     return;
                                 }
@@ -91,20 +95,21 @@ impl KnoxApp {
                     ),
             );
 
-        let update_badge =
-            if self.loader_updates_loading || matches!(self.update, UpdateUi::Checking) {
-                "Checking".to_owned()
-            } else if matches!(
-                self.update,
-                UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
-            ) || self.loader_update_count() > 0
-            {
-                "Update available".to_owned()
-            } else if matches!(self.update, UpdateUi::Failed { .. }) {
-                "Check failed".to_owned()
-            } else {
-                "Automatic".to_owned()
-            };
+        let update_badge = if self.updates.loader_updates_loading
+            || matches!(self.updates.update, UpdateUi::Checking)
+        {
+            "Checking".to_owned()
+        } else if matches!(
+            self.updates.update,
+            UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
+        ) || self.loader_update_count() > 0
+        {
+            "Update available".to_owned()
+        } else if matches!(self.updates.update, UpdateUi::Failed { .. }) {
+            "Check failed".to_owned()
+        } else {
+            "Automatic".to_owned()
+        };
 
         let updates_section = div()
             .flex()
@@ -136,12 +141,12 @@ impl KnoxApp {
                                 .gap_1()
                                 .child(
                                     Switch::new(("settings-switch".into(), "loaders".to_owned()))
-                                        .checked(self.session.settings.keep_loaders_updated)
+                                        .checked(self.shell.session.profile.settings.keep_loaders_updated)
                                         .label("Keep loader files updated")
                                         .color(rgb(BLUE))
                                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                            this.session.settings.keep_loaders_updated = *checked;
-                                            if let Err(error) = this.session.settings.save() {
+                                            this.shell.session.profile.settings.keep_loaders_updated = *checked;
+                                            if let Err(error) = this.shell.session.profile.settings.save() {
                                                 this.fail("Could not save settings", &error, cx);
                                                 return;
                                             }
@@ -252,7 +257,7 @@ impl KnoxApp {
                                         .text_color(rgb(MUTED))
                                         .hover(|el| el.bg(rgb(CARD)).text_color(rgb(TEXT)))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            if this.steamcmd_path.is_some() {
+                                            if this.downloads.steamcmd_path.is_some() {
                                                 this.message("SteamCMD executable verified", cx);
                                             } else {
                                                 this.warn("SteamCMD executable not found", cx);
@@ -276,11 +281,13 @@ impl KnoxApp {
                                         .bg(rgb(BLUE))
                                         .text_color(rgb(INK))
                                         .hover(hover_dim)
-                                        .when(self.steamcmd_installing, |el| el.opacity(0.6))
+                                        .when(self.downloads.steamcmd_installing, |el| {
+                                            el.opacity(0.6)
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.start_steamcmd_install(true, cx);
                                         }))
-                                        .child(if self.steamcmd_installing {
+                                        .child(if self.downloads.steamcmd_installing {
                                             "Installing..."
                                         } else {
                                             "Install"
@@ -293,7 +300,7 @@ impl KnoxApp {
                     )),
             );
 
-        let detected = &self.detected_loaders;
+        let detected = &self.shell.detected_loaders;
         let has = |kind: LoaderKind| detected.iter().any(|found| found.kind == kind);
         let loaders: Vec<(&str, LoaderKind, bool)> = LoaderKind::ALL
             .into_iter()
@@ -302,8 +309,11 @@ impl KnoxApp {
             .collect();
         let mut loader_list = div().w_full().border_t_1().border_b_1().border_color(rgb(RULE));
         for (index, (name, kind, ok)) in loaders.into_iter().enumerate() {
-            let updating =
-                self.loader_updates.iter().any(|update| update.kind == kind && update.available);
+            let updating = self
+                .updates
+                .loader_updates
+                .iter()
+                .any(|update| update.kind == kind && update.available);
             loader_list = loader_list.child(
                 div()
                     .flex()
@@ -408,14 +418,15 @@ impl KnoxApp {
     pub(super) fn detected_loaders(&self) -> usize {
         [LoaderKind::ZombieBuddy, LoaderKind::Leaf, LoaderKind::Avrix]
             .into_iter()
-            .filter(|kind| self.detected_loaders.iter().any(|found| found.kind == *kind))
+            .filter(|kind| self.shell.detected_loaders.iter().any(|found| found.kind == *kind))
             .count()
     }
 
     pub(super) fn refresh_detection(&mut self) {
-        self.steamcmd_path = crate::steamcmd::detect(&self.session.settings);
-        self.session.refresh_loaders();
-        self.detected_loaders = self.session.loaders.clone();
+        self.downloads.steamcmd_path =
+            crate::steamcmd::detect(&self.shell.session.profile.settings);
+        self.shell.session.refresh_loaders();
+        self.shell.detected_loaders = self.shell.session.loaders.clone();
     }
 
     pub(super) fn refresh_session_caches(&mut self) {
@@ -520,11 +531,13 @@ impl KnoxApp {
     }
 
     pub(super) fn render_folder_rows(&self, cx: &mut Context<Self>) -> Div {
-        let overrides = self.session.settings.has_path_overrides();
-        let game_input = self.settings_game_input.as_ref().expect("settings game input");
-        let cache_input = self.settings_cache_input.as_ref().expect("settings cache input");
-        let game_path = self.session.install.as_ref().map(|install| install.game_dir.clone());
-        let cache_path = self.session.install.as_ref().map(|install| install.cache_dir.clone());
+        let overrides = self.shell.session.profile.settings.has_path_overrides();
+        let game_input = self.shell.settings_game_input.as_ref().expect("settings game input");
+        let cache_input = self.shell.settings_cache_input.as_ref().expect("settings cache input");
+        let game_path =
+            self.shell.session.detection.install.as_ref().map(|install| install.game_dir.clone());
+        let cache_path =
+            self.shell.session.detection.install.as_ref().map(|install| install.cache_dir.clone());
         let mut rows = div().w_full().border_t_1().border_b_1().border_color(rgb(RULE));
         rows =
             rows.child(self.folder_row("Project Zomboid folder", game_input, game_path, false, cx));
@@ -545,7 +558,7 @@ impl KnoxApp {
                         .text_color(rgb(ACCENT))
                         .hover(hover_text)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let mut settings = this.session.settings.clone();
+                            let mut settings = this.shell.session.profile.settings.clone();
                             settings.game_dir = None;
                             settings.cache_dir = None;
                             this.apply_settings(settings, cx);
@@ -563,11 +576,10 @@ impl KnoxApp {
             self.warn("No folder picker available", cx);
             return;
         }
-        let start = self
-            .session
-            .install
-            .as_ref()
-            .map_or_else(|| self.session.env.home.clone(), |install| install.game_dir.clone());
+        let start = self.shell.session.detection.install.as_ref().map_or_else(
+            || self.shell.session.detection.env.home.clone(),
+            |install| install.game_dir.clone(),
+        );
         let Some(picked) = pick_directory(&start) else {
             self.message("Folder picker closed", cx);
             return;
@@ -576,7 +588,7 @@ impl KnoxApp {
             self.warn("No Project Zomboid install in that folder", cx);
             return;
         };
-        let mut settings = self.session.settings.clone();
+        let mut settings = self.shell.session.profile.settings.clone();
         settings.game_dir = Some(std::path::absolute(&game_dir).unwrap_or(game_dir));
         self.apply_settings(settings, cx);
     }
@@ -586,11 +598,10 @@ impl KnoxApp {
             self.warn("No folder picker available", cx);
             return;
         }
-        let start = self
-            .session
-            .install
-            .as_ref()
-            .map_or_else(|| self.session.env.home.clone(), |install| install.cache_dir.clone());
+        let start = self.shell.session.detection.install.as_ref().map_or_else(
+            || self.shell.session.detection.env.home.clone(),
+            |install| install.cache_dir.clone(),
+        );
         let Some(picked) = pick_directory(&start) else {
             self.message("Folder picker closed", cx);
             return;
@@ -599,16 +610,16 @@ impl KnoxApp {
             self.warn("That path is not a folder", cx);
             return;
         }
-        let mut settings = self.session.settings.clone();
+        let mut settings = self.shell.session.profile.settings.clone();
         settings.cache_dir = Some(crate::settings::resolve_dir(&picked));
         self.apply_settings(settings, cx);
     }
 
     pub(super) fn commit_folder_path(&mut self, is_cache: bool, cx: &mut Context<Self>) {
         let input = if is_cache {
-            self.settings_cache_input.as_ref()
+            self.shell.settings_cache_input.as_ref()
         } else {
-            self.settings_game_input.as_ref()
+            self.shell.settings_game_input.as_ref()
         };
         let Some(input) = input else {
             return;
@@ -619,7 +630,7 @@ impl KnoxApp {
             return;
         }
         let path = PathBuf::from(value);
-        let mut settings = self.session.settings.clone();
+        let mut settings = self.shell.session.profile.settings.clone();
         if is_cache {
             if !path.is_dir() {
                 self.warn("That path is not a folder", cx);
@@ -641,20 +652,23 @@ impl KnoxApp {
         settings: crate::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.settings_game_input = None;
-        self.settings_cache_input = None;
+        self.shell.settings_game_input = None;
+        self.shell.settings_cache_input = None;
         if let Err(error) = settings.save() {
             self.fail("Could not save settings", &error, cx);
             return;
         }
-        let mut env = self.session.env.clone();
+        let mut env = self.shell.session.detection.env.clone();
         env.manual = settings.game_dir.iter().cloned().collect();
         env.cache_dir = settings.cache_dir.clone();
-        self.session = Session::with_env_and_settings(env, settings);
+        self.shell.session = Session::with_env_and_settings(env, settings);
         self.refresh_detection();
-        if self.session.install.is_some() {
+        if self.shell.session.detection.install.is_some() {
             self.message(
-                format!("Found {}", counted(self.session.installs.len(), "install", "installs")),
+                format!(
+                    "Found {}",
+                    counted(self.shell.session.detection.installs.len(), "install", "installs")
+                ),
                 cx,
             );
         } else {

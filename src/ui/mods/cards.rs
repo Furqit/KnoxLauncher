@@ -13,7 +13,7 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = item.id.clone();
-        let selected = self.mod_selected.contains(&item.id);
+        let selected = self.mods.mod_selected.contains(&item.id);
         let detail_id = id.clone();
         let menu_id = id.clone();
         let toggle_id = id.clone();
@@ -22,19 +22,20 @@ impl KnoxApp {
         let can_up = enabled && order.is_some_and(|value| value > 0);
         let can_down = enabled
             && order.is_some_and(|value| {
-                self.session.list.as_ref().is_some_and(|list| value + 1 < list.mods.len())
+                self.shell.session.list.as_ref().is_some_and(|list| value + 1 < list.mods.len())
             });
-        let preview = self.mod_covers.get(&item.id).cloned();
+        let preview = self.mods.mod_covers.get(&item.id).cloned();
         let workshop_id = self.mod_workshop_id(item);
-        let has_update = workshop_id.is_some_and(|id| self.mod_updates.contains(&id.to_string()));
+        let has_update =
+            workshop_id.is_some_and(|id| self.mods.mod_updates.contains(&id.to_string()));
         let author = workshop_id
-            .and_then(|id| self.mod_creators.get(&id.to_string()).cloned())
+            .and_then(|id| self.mods.mod_creators.get(&id.to_string()).cloned())
             .or_else(|| item.author.clone())
             .unwrap_or_else(|| "Unknown author".to_owned());
-        let has_config = self
-            .config_mods
-            .as_ref()
-            .is_some_and(|settings| settings.options.iter().any(|option| option.mod_id == item.id));
+        let has_config =
+            self.config.config_mods.as_ref().is_some_and(|settings| {
+                settings.options.iter().any(|option| option.mod_id == item.id)
+            });
         let config_id = id.clone();
         let mut cover = card_cover(preview, &item.name, 40., 0x78162466);
         cover = cover.child(
@@ -62,7 +63,7 @@ impl KnoxApp {
         badges = badges.child(badge(loader_label(item.loader), BADGE_LOADER_FG, BADGE_LOADER_BG));
         cover = cover.child(badges);
         if let Some(subscribers) =
-            workshop_id.and_then(|id| self.mod_subscribers.get(&id.to_string()).copied())
+            workshop_id.and_then(|id| self.mods.mod_subscribers.get(&id.to_string()).copied())
         {
             cover = cover.child(
                 div()
@@ -119,12 +120,15 @@ impl KnoxApp {
                     if !matches!(key, "left" | "right" | "up" | "down") {
                         return;
                     }
-                    let Some(current) =
-                        this.mod_visible.iter().position(|entry| entry.as_str() == key_id.as_str())
+                    let Some(current) = this
+                        .mods
+                        .mod_visible
+                        .iter()
+                        .position(|entry| entry.as_str() == key_id.as_str())
                     else {
                         return;
                     };
-                    let len = this.mod_visible.len();
+                    let len = this.mods.mod_visible.len();
                     let step = grid_columns(window) as usize;
                     let next = match key {
                         "left" => current.checked_sub(1),
@@ -136,9 +140,9 @@ impl KnoxApp {
                     let Some(next) = next else {
                         return;
                     };
-                    let target = this.mod_visible[next].clone();
-                    this.mod_focus = Some(target.clone());
-                    if let Some(handle) = this.mod_handles.get(&target) {
+                    let target = this.mods.mod_visible[next].clone();
+                    this.mods.mod_focus = Some(target.clone());
+                    if let Some(handle) = this.mods.mod_handles.get(&target) {
                         window.focus(handle, cx);
                     }
                     cx.stop_propagation();
@@ -146,8 +150,8 @@ impl KnoxApp {
                 }
             }))
             .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
-                this.mod_focus = Some(detail_id.clone());
-                if event.modifiers().shift || !this.mod_selected.is_empty() {
+                this.mods.mod_focus = Some(detail_id.clone());
+                if event.modifiers().shift || !this.mods.mod_selected.is_empty() {
                     this.toggle_mod_selected(&detail_id, cx);
                 } else {
                     this.open_mod_detail(detail_id.clone(), cx);
@@ -159,9 +163,9 @@ impl KnoxApp {
                     if !this.menu_toggle_allowed() {
                         return;
                     }
-                    let open = this.mod_row_menu.as_deref() == Some(menu_id.as_str());
+                    let open = this.mods.mod_row_menu.as_deref() == Some(menu_id.as_str());
                     this.dismiss_menus(cx);
-                    this.mod_row_menu = if open { None } else { Some(menu_id.clone()) };
+                    this.mods.mod_row_menu = if open { None } else { Some(menu_id.clone()) };
                     cx.notify();
                 }),
             )
@@ -231,7 +235,7 @@ impl KnoxApp {
                                 format!("{id}-up"),
                                 can_up,
                                 cx.listener(move |this, _, _, cx| {
-                                    if let Ok(true) = this.session.move_mod(&up_id, -1) {
+                                    if let Ok(true) = this.shell.session.move_mod(&up_id, -1) {
                                         cx.notify();
                                     }
                                 }),
@@ -241,7 +245,7 @@ impl KnoxApp {
                                 format!("{id}-down"),
                                 can_down,
                                 cx.listener(move |this, _, _, cx| {
-                                    if let Ok(true) = this.session.move_mod(&down_id, 1) {
+                                    if let Ok(true) = this.shell.session.move_mod(&down_id, 1) {
                                         cx.notify();
                                     }
                                 }),
@@ -267,17 +271,17 @@ impl KnoxApp {
                                                 if !this.menu_toggle_allowed() {
                                                     return;
                                                 }
-                                                let open = this.mod_row_menu.as_deref()
+                                                let open = this.mods.mod_row_menu.as_deref()
                                                     == Some(menu_id.as_str());
                                                 this.dismiss_menus(cx);
-                                                this.mod_row_menu =
+                                                this.mods.mod_row_menu =
                                                     if open { None } else { Some(menu_id.clone()) };
                                                 cx.notify();
                                             }
                                         }),
                                     ))
                                     .when(
-                                        self.mod_row_menu.as_deref() == Some(id.as_str()),
+                                        self.mods.mod_row_menu.as_deref() == Some(id.as_str()),
                                         |el| {
                                             el.child(
                                                 deferred(
@@ -337,7 +341,7 @@ impl KnoxApp {
                                     ("mod-config", config_id.clone()),
                                     cx.listener(move |this, _, _, cx| {
                                         this.load_config_silent();
-                                        this.config_tab = ConfigTab::Mod(config_id.clone());
+                                        this.config.config_tab = ConfigTab::Mod(config_id.clone());
                                         this.go(Screen::Config, cx);
                                     }),
                                 ))
@@ -360,7 +364,10 @@ impl KnoxApp {
                                             .tooltip(item.name.clone())
                                             .on_click(cx.listener(
                                                 move |this, checked: &bool, _, cx| {
-                                                    match this.session.toggle(&toggle_id, *checked)
+                                                    match this
+                                                        .shell
+                                                        .session
+                                                        .toggle(&toggle_id, *checked)
                                                     {
                                                         Ok(()) => this.message(
                                                             "Updated the active profile",
@@ -410,7 +417,7 @@ impl KnoxApp {
                 false,
                 cx.listener(move |this, _, _, cx| {
                     this.open_mod_detail(detail_id.clone(), cx);
-                    this.mod_row_menu = None;
+                    this.mods.mod_row_menu = None;
                 }),
             ))
             .child(menu_item("menu", "folder_open", "Open mod folder", false, move |_, _, _| {
@@ -438,7 +445,7 @@ impl KnoxApp {
                     false,
                     cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy_value.clone()));
-                        this.mod_row_menu = None;
+                        this.mods.mod_row_menu = None;
                         this.message(format!("Copied Workshop ID {copy_value}"), cx);
                     }),
                 ))

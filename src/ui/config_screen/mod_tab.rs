@@ -2,7 +2,7 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_config_mod(&self, mod_id: &str, cx: &mut Context<Self>) -> Div {
-        let Some(settings) = self.config_mods.as_ref() else {
+        let Some(settings) = self.config.config_mods.as_ref() else {
             return div().child(empty_config("Mod Options.ini was not found."));
         };
         let mut list = div()
@@ -175,14 +175,14 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn render_config_edit(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let edit = self.config_edit.as_ref().expect("config edit");
-        let handle = self.config_focus.clone().expect("config focus");
+        let edit = self.config.config_edit.as_ref().expect("config edit");
+        let handle = self.config.config_focus.clone().expect("config focus");
         let key = match edit.target {
             ConfigTarget::Mod(index) => format!("Mod setting {index}"),
             ConfigTarget::LaunchArgs => "Project Zomboid launch arguments".to_owned(),
         };
         let title = edit.title.clone();
-        let input_state = self.config_value_input.as_ref().expect("config value input");
+        let input_state = self.config.config_value_input.as_ref().expect("config value input");
         let input = div()
             .id("config-value")
             .flex()
@@ -196,8 +196,9 @@ impl KnoxApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "enter" => {
-                        let target = this.config_edit.as_ref().map(|edit| edit.target);
+                        let target = this.config.config_edit.as_ref().map(|edit| edit.target);
                         let value = this
+                            .config
                             .config_value_input
                             .as_ref()
                             .map(|input| input.read(cx).value().to_string());
@@ -206,8 +207,8 @@ impl KnoxApp {
                         }
                     }
                     "escape" => {
-                        this.config_edit = None;
-                        this.config_value_input = None;
+                        this.config.config_edit = None;
+                        this.config.config_value_input = None;
                     }
                     _ => {}
                 }
@@ -221,8 +222,8 @@ impl KnoxApp {
             None,
             &handle,
             cx.listener(|this, _, _, cx| {
-                this.config_edit = None;
-                this.config_value_input = None;
+                this.config.config_edit = None;
+                this.config.config_value_input = None;
                 cx.notify();
             }),
             move |dialog| {
@@ -247,8 +248,8 @@ impl KnoxApp {
                             .child(close_button(
                                 "config-edit-close",
                                 cx.listener(|this, _, _, cx| {
-                                    this.config_edit = None;
-                                    this.config_value_input = None;
+                                    this.config.config_edit = None;
+                                    this.config.config_value_input = None;
                                     cx.notify();
                                 }),
                             )),
@@ -265,16 +266,18 @@ impl KnoxApp {
                     .child(
                         dialog_footer()
                             .child(self.text_button("Cancel", "config-cancel", cx, |this, cx| {
-                                this.config_edit = None;
-                                this.config_value_input = None;
+                                this.config.config_edit = None;
+                                this.config.config_value_input = None;
                                 cx.notify();
                             }))
                             .child(primary_button(
                                 "config-save",
                                 "Save",
                                 cx.listener(|this, _, _, cx| {
-                                    let target = this.config_edit.as_ref().map(|edit| edit.target);
+                                    let target =
+                                        this.config.config_edit.as_ref().map(|edit| edit.target);
                                     let value = this
+                                        .config
                                         .config_value_input
                                         .as_ref()
                                         .map(|input| input.read(cx).value().to_string());

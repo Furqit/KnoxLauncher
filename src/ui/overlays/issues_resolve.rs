@@ -111,9 +111,10 @@ impl KnoxApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<RequirementOutcome, String> {
-        let enabled = self.session.enable_requirements().map_err(|error| error.to_string())?;
+        let enabled =
+            self.shell.session.enable_requirements().map_err(|error| error.to_string())?;
         let mut missing = Vec::new();
-        for issue in &self.session.report.issues {
+        for issue in &self.shell.session.report.issues {
             if let IssueKind::MissingRequirement { requirement, installed: false, .. } = &issue.kind
             {
                 let requirement = requirement.trim().trim_start_matches('\\');
@@ -147,6 +148,7 @@ impl KnoxApp {
             });
         }
         let installed: Vec<String> = self
+            .shell
             .session
             .mods
             .iter()
@@ -218,8 +220,12 @@ impl KnoxApp {
             let _ = this.update(cx, |this, cx| {
                 let mut queued = 0usize;
                 for (id, title) in found {
-                    if this.download.as_ref().is_some_and(|download| download.id == id)
-                        || this.download_queue.iter().any(|(pending, _, _)| pending == &id)
+                    if this.downloads.download.as_ref().is_some_and(|download| download.id == id)
+                        || this
+                            .downloads
+                            .download_queue
+                            .iter()
+                            .any(|(pending, _, _)| pending == &id)
                     {
                         continue;
                     }
@@ -237,6 +243,7 @@ impl KnoxApp {
 
     fn resolve_conflicts(&mut self) -> Result<usize, String> {
         let mut ids: Vec<String> = self
+            .shell
             .session
             .report
             .issues
@@ -251,13 +258,13 @@ impl KnoxApp {
         if ids.is_empty() {
             return Ok(0);
         }
-        self.session.disable_mods(&ids).map_err(|error| error.to_string())
+        self.shell.session.disable_mods(&ids).map_err(|error| error.to_string())
     }
 
     fn resolve_loader(&mut self, cx: &mut Context<Self>) -> Result<usize, String> {
         let mut mismatches: Vec<LoaderKind> = Vec::new();
         let mut missing: Vec<LoaderKind> = Vec::new();
-        for issue in &self.session.report.issues {
+        for issue in &self.shell.session.report.issues {
             match &issue.kind {
                 IssueKind::LoaderMismatch { needed, .. } => {
                     if !mismatches.contains(needed) {
@@ -275,10 +282,10 @@ impl KnoxApp {
                 return Err("The enabled mods need different loaders".to_owned());
             }
             let needed = mismatches[0];
-            let Some(profile_id) = self.session.active_profile.clone() else {
-                self.session.set_loader(needed).map_err(|error| error.to_string())?;
+            let Some(profile_id) = self.shell.session.profile.active_profile.clone() else {
+                self.shell.session.set_loader(needed).map_err(|error| error.to_string())?;
                 self.refresh_detection();
-                if !self.detected_loaders.iter().any(|loader| loader.kind == needed) {
+                if !self.shell.detected_loaders.iter().any(|loader| loader.kind == needed) {
                     self.install_loader(needed, cx);
                 }
                 return Ok(1);
@@ -291,7 +298,7 @@ impl KnoxApp {
         }
         let mut started = 0;
         for needed in missing {
-            if !self.detected_loaders.iter().any(|loader| loader.kind == needed) {
+            if !self.shell.detected_loaders.iter().any(|loader| loader.kind == needed) {
                 self.install_loader(needed, cx);
                 started += 1;
             }
@@ -303,6 +310,6 @@ impl KnoxApp {
     }
 
     fn resolve_load_order(&mut self) -> Result<usize, String> {
-        self.session.sort_load_order().map_err(|error| error.to_string())
+        self.shell.session.sort_load_order().map_err(|error| error.to_string())
     }
 }

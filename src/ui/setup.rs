@@ -2,12 +2,12 @@ use super::*;
 
 impl KnoxApp {
     pub(super) fn start_setup_detection(&mut self, cx: &mut Context<Self>) {
-        self.setup_started = true;
-        self.setup_step = 0;
-        self.setup_prev_progress = self.setup_progress;
-        self.setup_progress = 0.4;
-        self.setup_seq = self.setup_seq.wrapping_add(1);
-        let seq = self.setup_seq;
+        self.setup.setup_started = true;
+        self.setup.setup_step = 0;
+        self.setup.setup_prev_progress = self.setup.setup_progress;
+        self.setup.setup_progress = 0.4;
+        self.setup.setup_seq = self.setup.setup_seq.wrapping_add(1);
+        let seq = self.setup.setup_seq;
         cx.spawn(async move |this, cx| {
             let start = Instant::now();
             for (at_ms, progress, done) in
@@ -18,17 +18,18 @@ impl KnoxApp {
                     .timer(Duration::from_millis(at_ms.saturating_sub(elapsed)))
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.setup_seq != seq {
+                    if this.setup.setup_seq != seq {
                         return;
                     }
-                    this.setup_prev_progress = this.setup_progress;
-                    this.setup_progress = progress;
+                    this.setup.setup_prev_progress = this.setup.setup_progress;
+                    this.setup.setup_progress = progress;
                     if done == 4 {
-                        this.setup_step = 1;
-                        if this.session.install.is_some()
-                            && this.session.active_profile().is_none()
-                            && this.session.profiles.is_empty()
-                            && let Err(error) = this.session.save_current_profile("Default", true)
+                        this.setup.setup_step = 1;
+                        if this.shell.session.detection.install.is_some()
+                            && this.shell.session.active_profile().is_none()
+                            && this.shell.session.profile.profiles.is_empty()
+                            && let Err(error) =
+                                this.shell.session.save_current_profile("Default", true)
                         {
                             this.fail("Could not create the initial profile", &error, cx);
                         }
@@ -41,8 +42,8 @@ impl KnoxApp {
     }
 
     pub(super) fn setup_fill(&self) -> gpui_kit::AnyElement {
-        let from = self.setup_prev_progress;
-        let to = self.setup_progress;
+        let from = self.setup.setup_prev_progress;
+        let to = self.setup.setup_progress;
         let fill = div().h_full().relative().overflow_hidden().rounded_full().bg(rgb(BLUE)).child(
             shimmer(("setup-shimmer", (to * 1000.0) as u64), 0.45, 0x47, -0.45, 1.125, 1400),
         );
@@ -58,31 +59,36 @@ impl KnoxApp {
     }
 
     pub(super) fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.profile_dialog.is_some() && self.dialog_focus.is_none() {
-            self.dialog_focus = Some(cx.focus_handle());
+        if self.profiles.profile_dialog.is_some() && self.shell.dialog_focus.is_none() {
+            self.shell.dialog_focus = Some(cx.focus_handle());
         }
         self.ensure_profile_input(window, cx);
-        if !self.setup_started {
+        if !self.setup.setup_started {
             self.start_setup_detection(cx);
         }
 
-        let install = self.session.install.clone();
+        let install = self.shell.session.detection.install.clone();
         let install_path = install.as_ref().map_or_else(
             || "No Project Zomboid install found".to_owned(),
             |install| install.game_dir.display().to_string(),
         );
         let workshop_count =
-            self.session.mods.iter().filter(|item| item.workshop_id.is_some()).count();
-        let mod_count = self.session.mods.len();
-        let loader = loader_label(self.session.loader);
-        let loader_version =
-            self.detected_loaders.first().map(|found| found.version.clone()).unwrap_or_default();
-        let steamcmd_ready = self.steamcmd_path.is_some();
-        let steamcmd_installing = self.steamcmd_installing;
-        let active_profile = self.session.active_profile().map(|profile| profile.name.clone());
+            self.shell.session.mods.iter().filter(|item| item.workshop_id.is_some()).count();
+        let mod_count = self.shell.session.mods.len();
+        let loader = loader_label(self.shell.session.loader);
+        let loader_version = self
+            .shell
+            .detected_loaders
+            .first()
+            .map(|found| found.version.clone())
+            .unwrap_or_default();
+        let steamcmd_ready = self.downloads.steamcmd_path.is_some();
+        let steamcmd_installing = self.downloads.steamcmd_installing;
+        let active_profile =
+            self.shell.session.active_profile().map(|profile| profile.name.clone());
         let detected = usize::from(install.is_some())
             + usize::from(mod_count > 0)
-            + usize::from(self.session.loader != crate::model::LoaderKind::Vanilla);
+            + usize::from(self.shell.session.loader != crate::model::LoaderKind::Vanilla);
         let remaining = usize::from(install.is_none()) + usize::from(active_profile.is_none());
 
         let header = div()
@@ -115,7 +121,7 @@ impl KnoxApp {
             .child(
                 mono(div(), 11.)
                     .text_color(rgb(MUTED))
-                    .child(format!("Step {} of 2", self.setup_step + 1)),
+                    .child(format!("Step {} of 2", self.setup.setup_step + 1)),
             );
 
         let mut body = div()
@@ -139,13 +145,13 @@ impl KnoxApp {
                     .py_8(),
             );
 
-        if self.setup_step == 0 {
+        if self.setup.setup_step == 0 {
             let mut rows =
                 div().w_full().flex().flex_col().border_t_1().border_b_1().border_color(rgb(RULE));
             let install_ready = install.is_some();
-            let loader_ready = self.setup_progress >= 0.68;
-            let steamcmd_checked = self.setup_progress >= 0.88;
-            let profile_checked = self.setup_progress >= 1.0;
+            let loader_ready = self.setup.setup_progress >= 0.68;
+            let steamcmd_checked = self.setup.setup_progress >= 0.88;
+            let profile_checked = self.setup.setup_progress >= 1.0;
             let entries = vec![
                 (
                     "check",
@@ -247,9 +253,9 @@ impl KnoxApp {
                                     .text_color(rgb(ACCENT))
                                     .hover(|el| el.opacity(0.8))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.setup_step = 1;
-                                        this.setup_progress = 1.0;
-                                        this.setup_started = true;
+                                        this.setup.setup_step = 1;
+                                        this.setup.setup_progress = 1.0;
+                                        this.setup.setup_started = true;
                                         cx.notify();
                                     }))
                                     .child("Skip to setup"),
@@ -417,12 +423,12 @@ impl KnoxApp {
                                         .text_color(rgb(INK))
                                         .hover(hover_dim)
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.return_focus = window.focused(cx);
-                                            this.profile_rename = None;
-                                            this.profile_copy = true;
-                                            this.profile_dialog =
+                                            this.shell.return_focus = window.focused(cx);
+                                            this.profiles.profile_rename = None;
+                                            this.profiles.profile_copy = true;
+                                            this.profiles.profile_dialog =
                                                 Some("Initial profile".to_owned());
-                                            this.profile_input = None;
+                                            this.profiles.profile_input = None;
                                             this.ensure_profile_input(window, cx);
                                             cx.notify();
                                         }))
@@ -512,8 +518,8 @@ impl KnoxApp {
                                             .text_color(rgb(INK))
                                             .hover(hover_dim)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.session.settings.setup_done = true;
-                                                let _ = this.session.settings.save();
+                                                this.shell.session.profile.settings.setup_done = true;
+                                                let _ = this.shell.session.profile.settings.save();
                                                 this.go(Screen::Browse, cx);
                                             }))
                                     })
@@ -546,21 +552,21 @@ impl KnoxApp {
             .font_family("Commissioner")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    if this.profile_dialog.is_some() {
-                        this.profile_dialog = None;
-                        this.profile_input = None;
+                    if this.profiles.profile_dialog.is_some() {
+                        this.profiles.profile_dialog = None;
+                        this.profiles.profile_input = None;
                         cx.notify();
-                    } else if this.profile_share.is_some() {
+                    } else if this.profiles.profile_share.is_some() {
                         this.close_profile_share(cx);
                     }
                 }
             }))
             .child(header)
             .child(body);
-        if self.profile_dialog.is_some() {
+        if self.profiles.profile_dialog.is_some() {
             root = root.child(self.render_profile_dialog(cx));
         }
-        if self.profile_share.is_some() {
+        if self.profiles.profile_share.is_some() {
             self.ensure_profile_share_input(window, cx);
             root = root.child(self.render_profile_share(cx));
         }

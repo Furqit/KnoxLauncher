@@ -5,21 +5,22 @@ impl KnoxApp {
         &self,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let renaming = self.profile_rename.is_some();
+        let renaming = self.profiles.profile_rename.is_some();
         let title = if renaming { "Rename profile" } else { "New profile" };
         let primary = "Save profile";
-        let enabled = self.session.list.as_ref().map_or(0, |list| list.mods.len());
+        let enabled = self.shell.session.list.as_ref().map_or(0, |list| list.mods.len());
         let active_name = self
+            .shell
             .session
             .active_profile()
             .map_or_else(|| "the current profile".to_owned(), |profile| profile.name.clone());
-        let copy = self.profile_copy;
+        let copy = self.profiles.profile_copy;
 
         let saved_path = crate::profiles::path().map_or_else(
             || "the launcher config folder".to_owned(),
             |path| path.display().to_string(),
         );
-        let input_state = self.profile_input.as_ref().expect("profile name input");
+        let input_state = self.profiles.profile_input.as_ref().expect("profile name input");
         let input = div()
             .id("profile-name")
             .flex()
@@ -34,9 +35,9 @@ impl KnoxApp {
                 match event.keystroke.key.as_str() {
                     "enter" => this.commit_profile(cx),
                     "escape" => {
-                        this.profile_dialog = None;
-                        this.profile_rename = None;
-                        this.profile_input = None;
+                        this.profiles.profile_dialog = None;
+                        this.profiles.profile_rename = None;
+                        this.profiles.profile_input = None;
                         cx.notify();
                     }
                     _ => {}
@@ -54,7 +55,7 @@ impl KnoxApp {
             .items_start()
             .gap_2()
             .on_click(cx.listener(|this, _, _, cx| {
-                this.profile_copy = !this.profile_copy;
+                this.profiles.profile_copy = !this.profiles.profile_copy;
                 cx.notify();
             }))
             .child(
@@ -92,16 +93,16 @@ impl KnoxApp {
             body = body.child(copy_row);
         }
 
-        let focus = self.dialog_focus.clone().expect("dialog focus");
+        let focus = self.shell.dialog_focus.clone().expect("dialog focus");
         modal(
             "profile",
             440.,
             None,
             &focus,
             cx.listener(|this, _, _, cx| {
-                this.profile_dialog = None;
-                this.profile_rename = None;
-                this.profile_input = None;
+                this.profiles.profile_dialog = None;
+                this.profiles.profile_rename = None;
+                this.profiles.profile_input = None;
                 cx.notify();
             }),
             move |dialog| {
@@ -111,9 +112,9 @@ impl KnoxApp {
                         None,
                         "profile-close",
                         cx.listener(|this, _, _, cx| {
-                            this.profile_dialog = None;
-                            this.profile_rename = None;
-                            this.profile_input = None;
+                            this.profiles.profile_dialog = None;
+                            this.profiles.profile_rename = None;
+                            this.profiles.profile_input = None;
                             cx.notify();
                         }),
                     ))
@@ -121,9 +122,9 @@ impl KnoxApp {
                     .child(
                         dialog_footer()
                             .child(self.text_button("Cancel", "profile-cancel", cx, |this, cx| {
-                                this.profile_dialog = None;
-                                this.profile_rename = None;
-                                this.profile_input = None;
+                                this.profiles.profile_dialog = None;
+                                this.profiles.profile_rename = None;
+                                this.profiles.profile_input = None;
                                 cx.notify();
                             }))
                             .child(primary_button(
@@ -141,23 +142,24 @@ impl KnoxApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.profile_dialog.is_some() && self.profile_input.is_none() {
-            let name = self.profile_dialog.clone().unwrap_or_default();
+        if self.profiles.profile_dialog.is_some() && self.profiles.profile_input.is_none() {
+            let name = self.profiles.profile_dialog.clone().unwrap_or_default();
             let input = cx.new(|cx| {
                 InputState::new(window, cx).default_value(name).placeholder("e.g. Build 42 Co-op")
             });
             let handle = input.read(cx).focus_handle(cx).clone();
             window.focus(&handle, cx);
-            self.profile_input = Some(input);
+            self.profiles.profile_input = Some(input);
         }
     }
 
     pub(in crate::ui) fn commit_profile(&mut self, cx: &mut Context<Self>) {
         let name = self
+            .profiles
             .profile_input
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
-            .or_else(|| self.profile_dialog.clone());
+            .or_else(|| self.profiles.profile_dialog.clone());
         let Some(name) = name else {
             return;
         };
@@ -166,21 +168,21 @@ impl KnoxApp {
             self.message("Give the profile a name", cx);
             return;
         }
-        if let Some(id) = self.profile_rename.clone() {
-            match self.session.rename_profile(&id, &name) {
+        if let Some(id) = self.profiles.profile_rename.clone() {
+            match self.shell.session.rename_profile(&id, &name) {
                 Ok(()) => {
-                    self.profile_dialog = None;
-                    self.profile_rename = None;
+                    self.profiles.profile_dialog = None;
+                    self.profiles.profile_rename = None;
                     self.message(format!("Renamed profile to {name}"), cx);
                 }
                 Err(error) => self.fail("Could not rename profile", &error, cx),
             }
             return;
         }
-        let copy = self.profile_copy;
-        match self.session.save_current_profile(&name, copy) {
+        let copy = self.profiles.profile_copy;
+        match self.shell.session.save_current_profile(&name, copy) {
             Ok(()) => {
-                self.profile_dialog = None;
+                self.profiles.profile_dialog = None;
                 self.message(format!("Saved profile {name}"), cx);
             }
             Err(error) => self.fail("Could not save profile", &error, cx),

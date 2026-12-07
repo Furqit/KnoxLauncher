@@ -94,56 +94,59 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn render_status(&self, cx: &mut Context<Self>) -> Div {
-        let color = if self.session.install.is_none() {
+        let color = if self.shell.session.detection.install.is_none() {
             MUTED
-        } else if self.session.report.can_launch() {
+        } else if self.shell.session.report.can_launch() {
             SAFE
         } else {
             ORANGE
         };
-        let enabled = self.enabled_count;
-        let installed = self.session.mods.len();
-        let left = if self.scanning {
-            format!("{} \u{00b7} Scanning mods...", loader_label(self.session.loader))
-        } else if self.screen == Screen::Browse && self.download.is_some() {
+        let enabled = self.mods.enabled_count;
+        let installed = self.shell.session.mods.len();
+        let left = if self.mods.scanning {
+            format!("{} \u{00b7} Scanning mods...", loader_label(self.shell.session.loader))
+        } else if self.shell.screen == Screen::Browse && self.downloads.download.is_some() {
             "Workshop connected".to_owned()
-        } else if self.screen == Screen::Profiles {
-            format!("{} saved", counted(self.session.profiles.len(), "profile", "profiles"))
+        } else if self.shell.screen == Screen::Profiles {
+            format!(
+                "{} saved",
+                counted(self.shell.session.profile.profiles.len(), "profile", "profiles")
+            )
         } else {
-            let editing = self.session.target.as_ref().map(|_| "Editing: New game default");
+            let editing = self.shell.session.target.as_ref().map(|_| "Editing: New game default");
             match editing {
                 Some(editing) => format!(
                     "{editing} \u{00b7} {} \u{00b7} {} / {} enabled",
-                    loader_label(self.session.loader),
+                    loader_label(self.shell.session.loader),
                     enabled,
                     installed
                 ),
                 None => format!(
                     "{} \u{00b7} {} / {} enabled",
-                    loader_label(self.session.loader),
+                    loader_label(self.shell.session.loader),
                     enabled,
                     installed
                 ),
             }
         };
-        let right = if self.scanning {
+        let right = if self.mods.scanning {
             "Reading mod.info files...".to_owned()
-        } else if self.browse_loading && self.screen == Screen::Browse {
+        } else if self.browse.browse_loading && self.shell.screen == Screen::Browse {
             "Loading Workshop items...".to_owned()
-        } else if let Some(download) = self.download.as_ref() {
+        } else if let Some(download) = self.downloads.download.as_ref() {
             format!(
                 "{} 1 item ({:.0}%)",
                 if download.paused_ui { "Paused" } else { "Downloading" },
                 percent(download.done, download.total)
             )
-        } else if self.steamcmd_installing {
-            self.steamcmd_stage.clone()
-        } else if !self.download_queue.is_empty() {
-            format!("{} queued", self.download_queue.len())
-        } else if !self.download_done.is_empty() {
+        } else if self.downloads.steamcmd_installing {
+            self.downloads.steamcmd_stage.clone()
+        } else if !self.downloads.download_queue.is_empty() {
+            format!("{} queued", self.downloads.download_queue.len())
+        } else if !self.downloads.download_done.is_empty() {
             "Downloads".to_owned()
         } else {
-            self.status.clone()
+            self.shell.status.clone()
         };
         div()
             .h(px(28.))
@@ -167,10 +170,10 @@ impl KnoxApp {
                     .child(mono(div().truncate(), 11.).text_color(rgb(MUTED)).child(left)),
             )
             .child(div().flex_1().min_w_0().flex().justify_end().child(
-                if self.download.is_some()
-                    || self.steamcmd_installing
-                    || !self.download_queue.is_empty()
-                    || !self.download_done.is_empty()
+                if self.downloads.download.is_some()
+                    || self.downloads.steamcmd_installing
+                    || !self.downloads.download_queue.is_empty()
+                    || !self.downloads.download_done.is_empty()
                 {
                     div()
                         .id("downloads-trigger")
@@ -189,9 +192,9 @@ impl KnoxApp {
                             if !this.menu_toggle_allowed() {
                                 return;
                             }
-                            let open = this.downloads_open;
+                            let open = this.downloads.downloads_open;
                             this.dismiss_menus(cx);
-                            this.downloads_open = !open;
+                            this.downloads.downloads_open = !open;
                             cx.notify();
                         }))
                         .child(icon(div(), 13.).flex_shrink_0().child("downloading"))
@@ -210,7 +213,7 @@ impl KnoxApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
-        let toast = self.toast.as_ref()?;
+        let toast = self.shell.toast.as_ref()?;
         let (glyph, color) = match toast.kind {
             ToastKind::Info => ("info", ACCENT),
             ToastKind::Warning => ("warning", ORANGE),
@@ -241,7 +244,7 @@ impl KnoxApp {
                 .child(close_button(
                     "toast-close",
                     cx.listener(|this, _, _, cx| {
-                        this.toast = None;
+                        this.shell.toast = None;
                         cx.notify();
                     }),
                 ))
@@ -303,29 +306,29 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn menu_toggle_allowed(&self) -> bool {
-        self.menu_guard.is_none_or(|at| at.elapsed() > Duration::from_millis(180))
+        self.shell.menu_guard.is_none_or(|at| at.elapsed() > Duration::from_millis(180))
     }
 
     pub(in crate::ui) fn menu_open(&self) -> bool {
-        if self.blocked_dialog
-            || self.confirm.is_some()
-            || self.detail.is_some()
-            || self.config_edit.is_some()
-            || self.profile_dialog.is_some()
-            || self.browse_open.is_some()
-            || self.profile_share.is_some()
+        if self.mods.blocked_dialog
+            || self.shell.confirm.is_some()
+            || self.mods.detail.is_some()
+            || self.config.config_edit.is_some()
+            || self.profiles.profile_dialog.is_some()
+            || self.browse.browse_open.is_some()
+            || self.profiles.profile_share.is_some()
         {
             return false;
         }
-        self.profile_menu
-            || self.profile_actions.is_some()
-            || self.mod_row_menu.is_some()
-            || self.browse_sort_open
-            || self.browse_filters_open
-            || self.mod_sort_menu
-            || self.filters_open
-            || self.downloads_open
-            || self.quickfix_open
+        self.profiles.profile_menu
+            || self.profiles.profile_actions.is_some()
+            || self.mods.mod_row_menu.is_some()
+            || self.browse.browse_sort_open
+            || self.browse.browse_filters_open
+            || self.mods.mod_sort_menu
+            || self.mods.filters_open
+            || self.downloads.downloads_open
+            || self.shell.quickfix_open
     }
 
     pub(in crate::ui) fn uninstall_workshop(
@@ -336,39 +339,44 @@ impl KnoxApp {
         if local.is_none() && !crate::model::is_workshop_id(id) {
             return Err("invalid Workshop item id".to_owned());
         }
-        if self.session.game_running {
+        if self.shell.session.game_running {
             return Err("close Project Zomboid before uninstalling mods".to_owned());
         }
         let mod_id = self
             .mod_for_workshop(id)
             .map(|item| item.id.clone())
-            .or_else(|| self.session.installed_id_for(id))
+            .or_else(|| self.shell.session.installed_id_for(id))
             .unwrap_or_else(|| id.to_owned());
-        if self.session.other_profile_uses(&mod_id) {
-            self.session.forget_mod(&mod_id).map_err(|error| error.to_string())?;
+        if self.shell.session.other_profile_uses(&mod_id) {
+            self.shell.session.forget_mod(&mod_id).map_err(|error| error.to_string())?;
             self.refresh_session_caches();
             return Ok(());
         }
         let mut reload = if local.is_none() && self.steam_install_ready() {
-            let lib_dir =
-                self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
+            let lib_dir = self
+                .shell
+                .session
+                .detection
+                .install
+                .as_ref()
+                .and_then(crate::steam_bridge::native_lib_dir);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             crate::steam_bridge::uninstall(id, lib_dir.as_deref(), &cancel)?;
-            if let Some(library) = self.session.workshop_library() {
+            if let Some(library) = self.shell.session.workshop_library() {
                 let path = crate::steam::workshop_item(&library.join("steamapps"), id);
                 let _ = std::fs::remove_dir_all(path);
             }
-            self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
+            self.shell.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
             true
         } else if let Some(dir) = local {
             std::fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
-            self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
+            self.shell.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
             true
         } else {
-            self.session.remove_workshop_item(id).map_err(|error| error.to_string())?;
+            self.shell.session.remove_workshop_item(id).map_err(|error| error.to_string())?;
             false
         };
-        if let Some(install) = self.session.install.clone()
+        if let Some(install) = self.shell.session.detection.install.clone()
             && crate::installer::remove_cache_copies(&install, &mod_id)
                 .map_err(|error| error.to_string())?
                 > 0
@@ -376,7 +384,7 @@ impl KnoxApp {
             reload = true;
         }
         if reload {
-            self.session.reload().map_err(|error| error.to_string())?;
+            self.shell.session.reload().map_err(|error| error.to_string())?;
         }
         self.refresh_session_caches();
         Ok(())
@@ -384,46 +392,46 @@ impl KnoxApp {
 
     pub(in crate::ui) fn steam_install_ready(&self) -> bool {
         matches!(
-            self.session.install.as_ref().map(|install| &install.source),
+            self.shell.session.detection.install.as_ref().map(|install| &install.source),
             Some(InstallSource::Steam { .. })
         ) && crate::steam_bridge::available()
     }
 
     pub(in crate::ui) fn dismiss_menus(&mut self, cx: &mut Context<Self>) {
-        let changed = self.profile_menu
-            || self.profile_actions.is_some()
-            || self.mod_row_menu.is_some()
-            || self.browse_sort_open
-            || self.browse_filters_open
-            || self.downloads_open
-            || self.quickfix_open
-            || self.filters_open
-            || self.mod_sort_menu;
-        self.profile_menu = false;
-        self.profile_actions = None;
-        self.mod_row_menu = None;
-        self.browse_sort_open = false;
-        self.browse_filters_open = false;
-        self.downloads_open = false;
-        self.quickfix_open = false;
-        self.filters_open = false;
-        self.mod_sort_menu = false;
-        self.mod_pending = None;
-        self.browse_pending = None;
+        let changed = self.profiles.profile_menu
+            || self.profiles.profile_actions.is_some()
+            || self.mods.mod_row_menu.is_some()
+            || self.browse.browse_sort_open
+            || self.browse.browse_filters_open
+            || self.downloads.downloads_open
+            || self.shell.quickfix_open
+            || self.mods.filters_open
+            || self.mods.mod_sort_menu;
+        self.profiles.profile_menu = false;
+        self.profiles.profile_actions = None;
+        self.mods.mod_row_menu = None;
+        self.browse.browse_sort_open = false;
+        self.browse.browse_filters_open = false;
+        self.downloads.downloads_open = false;
+        self.shell.quickfix_open = false;
+        self.mods.filters_open = false;
+        self.mods.mod_sort_menu = false;
+        self.mods.mod_pending = None;
+        self.browse.browse_pending = None;
         if changed {
-            self.menu_guard = Some(Instant::now());
+            self.shell.menu_guard = Some(Instant::now());
             cx.notify();
         }
     }
 
     pub(in crate::ui) fn modal_open(&self) -> bool {
-        self.detail.is_some()
-            || self.browse_open.is_some()
-            || self.blocked_dialog
-            || self.confirm.is_some()
-            || self.profile_dialog.is_some()
-            || self.profile_share.is_some()
-            || self.config_edit.is_some()
+        self.mods.detail.is_some()
+            || self.browse.browse_open.is_some()
+            || self.mods.blocked_dialog
+            || self.shell.confirm.is_some()
+            || self.profiles.profile_dialog.is_some()
+            || self.profiles.profile_share.is_some()
+            || self.config.config_edit.is_some()
     }
 
     pub(in crate::ui) fn rediscover(
@@ -431,20 +439,20 @@ impl KnoxApp {
         done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.scanning {
+        if self.mods.scanning {
             return;
         }
-        self.scanning = true;
+        self.mods.scanning = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let session = cx.background_executor().spawn(async move { Session::discover() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.session = session;
+                this.shell.session = session;
                 this.refresh_session_caches();
-                this.mod_updates_checked = false;
-                this.mod_updates_failed = false;
-                this.grid_generation += 1;
-                this.scanning = false;
+                this.mods.mod_updates_checked = false;
+                this.mods.mod_updates_failed = false;
+                this.mods.grid_generation += 1;
+                this.mods.scanning = false;
                 done(this, cx);
                 cx.notify();
             });
@@ -453,59 +461,59 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.confirm.is_some() {
-            self.confirm = None;
+        if self.shell.confirm.is_some() {
+            self.shell.confirm = None;
             cx.notify();
             return;
         }
-        if self.profile_share.is_some() {
-            self.profile_share = None;
-            self.profile_share_input = None;
+        if self.profiles.profile_share.is_some() {
+            self.profiles.profile_share = None;
+            self.profiles.profile_share_input = None;
             cx.notify();
             return;
         }
-        if self.config_edit.is_some() {
-            self.config_edit = None;
-            self.config_value_input = None;
+        if self.config.config_edit.is_some() {
+            self.config.config_edit = None;
+            self.config.config_value_input = None;
             cx.notify();
             return;
         }
-        if self.profile_menu
-            || self.profile_actions.is_some()
-            || self.mod_row_menu.is_some()
-            || self.browse_sort_open
-            || self.browse_filters_open
-            || self.downloads_open
-            || self.quickfix_open
-            || self.filters_open
-            || self.mod_sort_menu
+        if self.profiles.profile_menu
+            || self.profiles.profile_actions.is_some()
+            || self.mods.mod_row_menu.is_some()
+            || self.browse.browse_sort_open
+            || self.browse.browse_filters_open
+            || self.downloads.downloads_open
+            || self.shell.quickfix_open
+            || self.mods.filters_open
+            || self.mods.mod_sort_menu
         {
             self.dismiss_menus(cx);
             return;
         }
-        if self.profile_dialog.is_some() {
-            self.profile_dialog = None;
-            self.profile_rename = None;
-            self.profile_input = None;
+        if self.profiles.profile_dialog.is_some() {
+            self.profiles.profile_dialog = None;
+            self.profiles.profile_rename = None;
+            self.profiles.profile_input = None;
             cx.notify();
             return;
         }
-        if self.blocked_dialog {
-            self.blocked_dialog = false;
+        if self.mods.blocked_dialog {
+            self.mods.blocked_dialog = false;
             cx.notify();
             return;
         }
-        if self.detail.is_some() {
-            self.detail = None;
+        if self.mods.detail.is_some() {
+            self.mods.detail = None;
             cx.notify();
             return;
         }
-        if self.browse_open.is_some() {
-            self.browse_open = None;
+        if self.browse.browse_open.is_some() {
+            self.browse.browse_open = None;
             cx.notify();
             return;
         }
-        if !self.mod_selected.is_empty() {
+        if !self.mods.mod_selected.is_empty() {
             self.clear_mod_selection(cx);
         }
     }

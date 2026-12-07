@@ -88,8 +88,8 @@ pub(super) fn group_header(
         .cursor_pointer()
         .hover(hover_surface)
         .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.issues_expanded.remove(key) {
-                this.issues_expanded.insert(key.to_owned());
+            if !this.mods.issues_expanded.remove(key) {
+                this.mods.issues_expanded.insert(key.to_owned());
             }
             cx.notify();
         }))

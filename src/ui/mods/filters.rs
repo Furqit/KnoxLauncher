@@ -75,7 +75,7 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn render_filters(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let pending = self.mod_pending.as_ref().expect("mod filter panel open");
+        let pending = self.mods.mod_pending.as_ref().expect("mod filter panel open");
         let mut panel = div()
             .id("mods-filters")
             .w_full()
@@ -245,12 +245,12 @@ impl KnoxApp {
                     "mods-apply-filters",
                     cx,
                     |this, window, cx| {
-                        if let Some(input) = this.mod_input.as_ref() {
+                        if let Some(input) = this.mods.mod_input.as_ref() {
                             input.update(cx, |state, cx| {
                                 state.set_value("", window, cx);
                             });
                         }
-                        this.mod_pending = Some(ModFilters::default());
+                        this.mods.mod_pending = Some(ModFilters::default());
                         this.apply_mod_filters(cx);
                     },
                     |this, cx| this.apply_mod_filters(cx),
@@ -259,18 +259,19 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn apply_mod_filters(&mut self, cx: &mut Context<Self>) {
-        if let Some(pending) = &self.mod_pending {
-            self.mod_filters = pending.clone();
+        if let Some(pending) = &self.mods.mod_pending {
+            self.mods.mod_filters = pending.clone();
         }
         cx.notify();
     }
 
     fn mod_pending_mut(&mut self) -> &mut ModFilters {
-        self.mod_pending.as_mut().expect("mod filter panel open")
+        self.mods.mod_pending.as_mut().expect("mod filter panel open")
     }
 
     pub(in crate::ui) fn mod_name(&self, id: &str) -> String {
-        self.session
+        self.shell
+            .session
             .mods
             .iter()
             .find(|item| item.id == id)

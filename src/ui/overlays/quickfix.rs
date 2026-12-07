@@ -77,26 +77,32 @@ fn notice_row(notice: &str) -> Div {
 
 impl KnoxApp {
     pub(in crate::ui) fn render_quickfix(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let blocks = self.session.report.blocks();
-        let warns = self.session.report.warns() + self.session.load_notices.len();
+        let blocks = self.shell.session.report.blocks();
+        let warns =
+            self.shell.session.report.warns() + self.shell.session.profile.load_notices.len();
         let mut rows =
             div().id("quickfix-rows").flex().flex_col().max_h(px(520.)).overflow_y_scroll();
         for group in IssueGroup::ORDER {
             if group == IssueGroup::LauncherData {
-                if self.session.load_notices.is_empty() {
+                if self.shell.session.profile.load_notices.is_empty() {
                     continue;
                 }
-                let expanded = self.issues_expanded.contains(group.key());
-                rows =
-                    rows.child(group_header(group, self.session.load_notices.len(), expanded, cx));
+                let expanded = self.mods.issues_expanded.contains(group.key());
+                rows = rows.child(group_header(
+                    group,
+                    self.shell.session.profile.load_notices.len(),
+                    expanded,
+                    cx,
+                ));
                 if expanded {
-                    for notice in &self.session.load_notices {
+                    for notice in &self.shell.session.profile.load_notices {
                         rows = rows.child(notice_row(notice));
                     }
                 }
                 continue;
             }
             let issues: Vec<_> = self
+                .shell
                 .session
                 .report
                 .issues
@@ -106,7 +112,7 @@ impl KnoxApp {
             if issues.is_empty() {
                 continue;
             }
-            let expanded = self.issues_expanded.contains(group.key());
+            let expanded = self.mods.issues_expanded.contains(group.key());
             rows = rows.child(group_header(group, issues.len(), expanded, cx));
             if expanded {
                 for issue in issues {
@@ -211,9 +217,15 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
-        self.quickfix_open = false;
-        self.blocked_dialog = false;
-        let logs = self.session.install.as_ref().map(|install| install.cache_dir.join("Logs"));
+        self.shell.quickfix_open = false;
+        self.mods.blocked_dialog = false;
+        let logs = self
+            .shell
+            .session
+            .detection
+            .install
+            .as_ref()
+            .map(|install| install.cache_dir.join("Logs"));
         match logs {
             Some(logs) if logs.is_dir() => {
                 open_with_desktop(&logs);

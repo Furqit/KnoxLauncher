@@ -48,8 +48,8 @@ fn discover_should_select_the_first_install_and_target() {
 
     let session = Session::with_env(env(temp.path()));
 
-    assert_eq!(session.installs.len(), 1);
-    assert_eq!(session.install.as_ref().map(|install| &install.cache_dir), Some(&cache));
+    assert_eq!(session.detection.installs.len(), 1);
+    assert_eq!(session.detection.install.as_ref().map(|install| &install.cache_dir), Some(&cache));
     assert_eq!(session.targets, vec![Target { path: cache.join("mods/default.txt") }]);
     assert_eq!(
         session.list.as_ref().map(|list| list.mods.clone()),
@@ -172,8 +172,8 @@ fn saving_an_empty_profile_should_not_activate_it() {
 
     session.save_current_profile("Empty", false).expect("save empty profile");
 
-    assert!(session.active_profile.is_none());
+    assert!(session.profile.active_profile.is_none());
     assert_eq!(session.list.as_ref().map(|list| list.mods.clone()), Some(vec!["Keep".to_owned()]));
-    assert_eq!(session.profiles.len(), 1);
-    assert!(session.profiles[0].mods.is_empty());
+    assert_eq!(session.profile.profiles.len(), 1);
+    assert!(session.profile.profiles[0].mods.is_empty());
 }

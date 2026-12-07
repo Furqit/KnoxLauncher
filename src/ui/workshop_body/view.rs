@@ -72,8 +72,8 @@ fn rich_text(
                         .map(|(start, end, _)| (id, *start..*end))
                 });
                 entity.update(app, |this, cx| {
-                    if this.workshop_link_hover != next {
-                        this.workshop_link_hover = next;
+                    if this.mods.workshop_link_hover != next {
+                        this.mods.workshop_link_hover = next;
                         cx.notify();
                     }
                 });
@@ -93,11 +93,12 @@ fn rich_text(
                     if !*hovered {
                         entity.update(app, |this, cx| {
                             if this
+                                .mods
                                 .workshop_link_hover
                                 .as_ref()
                                 .is_some_and(|(block, _)| *block == id)
                             {
-                                this.workshop_link_hover = None;
+                                this.mods.workshop_link_hover = None;
                                 cx.notify();
                             }
                         });

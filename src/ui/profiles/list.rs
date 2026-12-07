@@ -2,7 +2,7 @@ use super::super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn render_profiles(&self, cx: &mut Context<Self>) -> Div {
-        let active = self.session.active_profile.clone();
+        let active = self.shell.session.profile.active_profile.clone();
         let header =
             div()
                 .flex()
@@ -38,11 +38,11 @@ impl KnoxApp {
                                 .text_color(rgb(INK))
                                 .hover(hover_dim)
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.return_focus = window.focused(cx);
-                                    this.profile_rename = None;
-                                    this.profile_copy = false;
-                                    this.profile_dialog = Some(String::new());
-                                    this.profile_input = None;
+                                    this.shell.return_focus = window.focused(cx);
+                                    this.profiles.profile_rename = None;
+                                    this.profiles.profile_copy = false;
+                                    this.profiles.profile_dialog = Some(String::new());
+                                    this.profiles.profile_input = None;
                                     this.ensure_profile_input(window, cx);
                                     cx.notify();
                                 }))
@@ -60,12 +60,12 @@ impl KnoxApp {
             .gap_5()
             .child(header);
 
-        if self.session.profiles.is_empty() {
+        if self.shell.session.profile.profiles.is_empty() {
             return page
                 .child(empty_config("No profiles yet. Save the current mods as a profile."));
         }
 
-        let total = self.session.profiles.len();
+        let total = self.shell.session.profile.profiles.len();
         let mut list = div()
             .w_full()
             .flex()
@@ -75,7 +75,7 @@ impl KnoxApp {
             .border_color(rgb(RULE))
             .bg(rgb(CARD))
             .overflow_hidden();
-        for (index, profile) in self.session.profiles.iter().enumerate() {
+        for (index, profile) in self.shell.session.profile.profiles.iter().enumerate() {
             let is_active = active.as_deref() == Some(profile.id.as_str());
             let row = self.render_profile_row(profile, is_active, cx);
             list = list.child(if index + 1 != total {
@@ -197,24 +197,26 @@ impl KnoxApp {
                     .flex_shrink_0()
                     .child(card_icon_button("edit", ("profile-rename", id.clone()), {
                         cx.listener(move |this, _, window, cx| {
-                            this.return_focus = window.focused(cx);
+                            this.shell.return_focus = window.focused(cx);
                             let name = this
+                                .shell
                                 .session
+                                .profile
                                 .profiles
                                 .iter()
                                 .find(|profile| profile.id == rename_id)
                                 .map(|profile| profile.name.clone())
                                 .unwrap_or_default();
-                            this.profile_rename = Some(rename_id.clone());
-                            this.profile_dialog = Some(name);
-                            this.profile_input = None;
+                            this.profiles.profile_rename = Some(rename_id.clone());
+                            this.profiles.profile_dialog = Some(name);
+                            this.profiles.profile_input = None;
                             this.ensure_profile_input(window, cx);
                             cx.notify();
                         })
                     }))
                     .child(card_icon_button("content_copy", ("profile-copy", id.clone()), {
                         cx.listener(move |this, _, _, cx| {
-                            match this.session.duplicate_profile(&copy_id) {
+                            match this.shell.session.duplicate_profile(&copy_id) {
                                 Ok(()) => this.message("Profile duplicated", cx),
                                 Err(error) => this.fail("Could not duplicate profile", &error, cx),
                             }
@@ -235,7 +237,7 @@ impl KnoxApp {
                                 .text_color(rgb(TEXT))
                                 .hover(hover_surface)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    match this.session.activate_profile(&activate_id) {
+                                    match this.shell.session.activate_profile(&activate_id) {
                                         Ok(()) => {
                                             this.install_missing_profile_loader(cx);
                                             this.message("Profile activated", cx);
@@ -260,33 +262,38 @@ impl KnoxApp {
                                         if !this.menu_toggle_allowed() {
                                             return;
                                         }
-                                        let open = this.profile_actions.as_deref()
+                                        let open = this.profiles.profile_actions.as_deref()
                                             == Some(menu_id.as_str());
                                         this.dismiss_menus(cx);
-                                        this.profile_actions =
+                                        this.profiles.profile_actions =
                                             if open { None } else { Some(menu_id.clone()) };
                                         cx.notify();
                                     }
                                 }),
                             ))
-                            .when(self.profile_actions.as_deref() == Some(id.as_str()), |el| {
-                                el.child(
-                                    deferred(
-                                        div()
-                                            .absolute()
-                                            .top(px(30.))
-                                            .right(px(0.))
-                                            .w(px(170.))
-                                            .child(surface_in(
-                                                format!("menu-profile-actions-{id}"),
-                                                170,
-                                                -6.,
-                                                self.render_profile_actions(profile, is_active, cx),
-                                            )),
+                            .when(
+                                self.profiles.profile_actions.as_deref() == Some(id.as_str()),
+                                |el| {
+                                    el.child(
+                                        deferred(
+                                            div()
+                                                .absolute()
+                                                .top(px(30.))
+                                                .right(px(0.))
+                                                .w(px(170.))
+                                                .child(surface_in(
+                                                    format!("menu-profile-actions-{id}"),
+                                                    170,
+                                                    -6.,
+                                                    self.render_profile_actions(
+                                                        profile, is_active, cx,
+                                                    ),
+                                                )),
+                                        )
+                                        .with_priority(1),
                                     )
-                                    .with_priority(1),
-                                )
-                            }),
+                                },
+                            ),
                     ),
             )
     }
@@ -324,9 +331,9 @@ impl KnoxApp {
                 "Activate profile",
                 false,
                 cx.listener(move |this, _, _, cx| {
-                    match this.session.activate_profile(&activate_id) {
+                    match this.shell.session.activate_profile(&activate_id) {
                         Ok(()) => {
-                            this.profile_actions = None;
+                            this.profiles.profile_actions = None;
                             this.install_missing_profile_loader(cx);
                             this.message("Profile activated", cx);
                         }
@@ -342,18 +349,20 @@ impl KnoxApp {
                 "Rename",
                 false,
                 cx.listener(move |this, _, window, cx| {
-                    this.return_focus = window.focused(cx);
+                    this.shell.return_focus = window.focused(cx);
                     let name = this
+                        .shell
                         .session
+                        .profile
                         .profiles
                         .iter()
                         .find(|profile| profile.id == rename_id)
                         .map(|profile| profile.name.clone())
                         .unwrap_or_default();
-                    this.profile_rename = Some(rename_id.clone());
-                    this.profile_dialog = Some(name);
-                    this.profile_actions = None;
-                    this.profile_input = None;
+                    this.profiles.profile_rename = Some(rename_id.clone());
+                    this.profiles.profile_dialog = Some(name);
+                    this.profiles.profile_actions = None;
+                    this.profiles.profile_input = None;
                     this.ensure_profile_input(window, cx);
                     cx.notify();
                 }),
@@ -363,12 +372,14 @@ impl KnoxApp {
                 "content_copy",
                 "Duplicate",
                 false,
-                cx.listener(move |this, _, _, cx| match this.session.duplicate_profile(&copy_id) {
-                    Ok(()) => {
-                        this.profile_actions = None;
-                        this.message("Profile duplicated", cx);
+                cx.listener(move |this, _, _, cx| {
+                    match this.shell.session.duplicate_profile(&copy_id) {
+                        Ok(()) => {
+                            this.profiles.profile_actions = None;
+                            this.message("Profile duplicated", cx);
+                        }
+                        Err(error) => this.fail("Could not duplicate profile", &error, cx),
                     }
-                    Err(error) => this.fail("Could not duplicate profile", &error, cx),
                 }),
             ))
             .child(menu_item(
@@ -422,15 +433,15 @@ impl KnoxApp {
         loader: LoaderKind,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.session.set_profile_loader(id, loader) {
+        if let Err(error) = self.shell.session.set_profile_loader(id, loader) {
             self.fail("Could not change loader", &error, cx);
             return;
         }
-        self.profile_actions = None;
+        self.profiles.profile_actions = None;
         self.refresh_detection();
         if loader == LoaderKind::Vanilla {
             self.message("Profile loader set to Vanilla", cx);
-        } else if self.detected_loaders.iter().any(|found| found.kind == loader) {
+        } else if self.shell.detected_loaders.iter().any(|found| found.kind == loader) {
             self.message(format!("Profile loader set to {}", loader_label(loader)), cx);
         } else {
             self.install_loader(loader, cx);
@@ -448,7 +459,7 @@ impl KnoxApp {
         let names: Vec<&str> = profile
             .mods
             .iter()
-            .filter_map(|id| self.session.mods.iter().find(|item| &item.id == id))
+            .filter_map(|id| self.shell.session.mods.iter().find(|item| &item.id == id))
             .map(|item| item.name.as_str())
             .take(3)
             .collect();
@@ -456,11 +467,11 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn profile_jars(&self, profile: &crate::profiles::ModProfile) -> usize {
-        self.profile_jars.get(&profile.id).copied().unwrap_or_else(|| {
+        self.mods.profile_jars.get(&profile.id).copied().unwrap_or_else(|| {
             profile
                 .mods
                 .iter()
-                .filter_map(|id| self.session.mods.iter().find(|item| &item.id == id))
+                .filter_map(|id| self.shell.session.mods.iter().find(|item| &item.id == id))
                 .map(|item| item.jars.len())
                 .sum()
         })

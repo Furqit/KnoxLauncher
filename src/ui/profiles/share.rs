@@ -38,20 +38,22 @@ fn clear_pending_download() {
 
 impl KnoxApp {
     pub(in crate::ui) fn export_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.profile_actions = None;
-        let Some(profile) = self.session.profiles.iter().find(|profile| profile.id == id).cloned()
+        self.profiles.profile_actions = None;
+        let Some(profile) =
+            self.shell.session.profile.profiles.iter().find(|profile| profile.id == id).cloned()
         else {
             self.message("Profile not found", cx);
             return;
         };
-        if self.profile_download.as_ref().is_some_and(|download| download.profile_id == id) {
+        if self.profiles.profile_download.as_ref().is_some_and(|download| download.profile_id == id)
+        {
             self.message("Wait for the profile download to finish before sharing it", cx);
             return;
         }
-        match crate::profiles::encode_share(&profile, &self.session.mods) {
+        match crate::profiles::encode_share(&profile, &self.shell.session.mods) {
             Ok(code) => {
-                self.profile_share_input = None;
-                self.profile_share = Some(ProfileShare {
+                self.profiles.profile_share_input = None;
+                self.profiles.profile_share = Some(ProfileShare {
                     mode: ProfileShareMode::Export,
                     title: profile.name.clone(),
                     text: code,
@@ -64,8 +66,8 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn import_profiles(&mut self, cx: &mut Context<Self>) {
-        self.profile_share_input = None;
-        self.profile_share = Some(ProfileShare {
+        self.profiles.profile_share_input = None;
+        self.profiles.profile_share = Some(ProfileShare {
             mode: ProfileShareMode::Import,
             title: String::new(),
             text: String::new(),
@@ -79,11 +81,18 @@ impl KnoxApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let importing =
-            self.profile_share.as_ref().is_some_and(|share| share.mode == ProfileShareMode::Import);
-        if importing && self.profile_share_input.is_none() {
-            let text =
-                self.profile_share.as_ref().map(|share| share.text.clone()).unwrap_or_default();
+        let importing = self
+            .profiles
+            .profile_share
+            .as_ref()
+            .is_some_and(|share| share.mode == ProfileShareMode::Import);
+        if importing && self.profiles.profile_share_input.is_none() {
+            let text = self
+                .profiles
+                .profile_share
+                .as_ref()
+                .map(|share| share.text.clone())
+                .unwrap_or_default();
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .default_value(text)
@@ -91,18 +100,19 @@ impl KnoxApp {
             });
             let handle = input.read(cx).focus_handle(cx).clone();
             window.focus(&handle, cx);
-            self.profile_share_input = Some(input);
+            self.profiles.profile_share_input = Some(input);
         }
     }
 
     pub(in crate::ui) fn commit_profile_import(&mut self, cx: &mut Context<Self>) {
-        let Some(share) = self.profile_share.as_ref() else {
+        let Some(share) = self.profiles.profile_share.as_ref() else {
             return;
         };
         if share.mode != ProfileShareMode::Import {
             return;
         }
         let text = self
+            .profiles
             .profile_share_input
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
@@ -110,7 +120,7 @@ impl KnoxApp {
         let shared = match crate::profiles::decode_share(&text) {
             Ok(shared) => shared,
             Err(error) => {
-                if let Some(share) = self.profile_share.as_mut() {
+                if let Some(share) = self.profiles.profile_share.as_mut() {
                     share.error = Some(format!("Could not read that profile: {error}"));
                 }
                 cx.notify();
@@ -118,7 +128,7 @@ impl KnoxApp {
             }
         };
         if shared.name.trim().is_empty() {
-            if let Some(share) = self.profile_share.as_mut() {
+            if let Some(share) = self.profiles.profile_share.as_mut() {
                 share.error = Some("That profile has no name".to_owned());
             }
             cx.notify();
@@ -127,17 +137,20 @@ impl KnoxApp {
         let name = shared.name.clone();
         let workshop_ids = shared.workshop_ids.clone();
         let deferred = shared.deferred();
-        match self.session.import_shared_profile(shared.to_profile()) {
+        match self.shell.session.import_shared_profile(shared.to_profile()) {
             Ok(id) => {
-                self.profile_share = None;
-                self.profile_share_input = None;
+                self.profiles.profile_share = None;
+                self.profiles.profile_share_input = None;
                 let queued = self.queue_profile_downloads(&workshop_ids, cx);
                 if deferred {
                     save_pending_download(&id, &text);
-                    self.profile_download =
+                    self.profiles.profile_download =
                         Some(ProfileDownload { profile_id: id, name: name.clone(), share: shared });
                     self.install_missing_profile_loader(cx);
-                    if queued == 0 || (self.download.is_none() && self.download_queue.is_empty()) {
+                    if queued == 0
+                        || (self.downloads.download.is_none()
+                            && self.downloads.download_queue.is_empty())
+                    {
                         self.resolve_profile_download(cx);
                     } else {
                         self.message(
@@ -148,7 +161,7 @@ impl KnoxApp {
                             cx,
                         );
                     }
-                } else if let Err(error) = self.session.activate_profile(&id) {
+                } else if let Err(error) = self.shell.session.activate_profile(&id) {
                     self.fail("Could not activate the imported profile", &error, cx);
                 } else if queued > 0 {
                     self.install_missing_profile_loader(cx);
@@ -162,7 +175,7 @@ impl KnoxApp {
                 }
             }
             Err(error) => {
-                if let Some(share) = self.profile_share.as_mut() {
+                if let Some(share) = self.profiles.profile_share.as_mut() {
                     share.error = Some(format!("Could not import that profile: {error}"));
                 }
                 cx.notify();
@@ -171,31 +184,40 @@ impl KnoxApp {
     }
 
     fn clear_profile_download(&mut self) {
-        self.profile_download = None;
+        self.profiles.profile_download = None;
         clear_pending_download();
     }
 
     pub(in crate::ui) fn resume_profile_download(&mut self, cx: &mut Context<Self>) {
-        let Some(download) = self.profile_download.clone() else {
+        let Some(download) = self.profiles.profile_download.clone() else {
             return;
         };
-        if !self.session.profiles.iter().any(|profile| profile.id == download.profile_id) {
+        if !self
+            .shell
+            .session
+            .profile
+            .profiles
+            .iter()
+            .any(|profile| profile.id == download.profile_id)
+        {
             self.clear_profile_download();
             return;
         }
         let queued = self.queue_profile_downloads(&download.share.workshop_ids, cx);
-        if queued == 0 || (self.download.is_none() && self.download_queue.is_empty()) {
+        if queued == 0
+            || (self.downloads.download.is_none() && self.downloads.download_queue.is_empty())
+        {
             self.resolve_profile_download(cx);
         }
     }
 
     pub(in crate::ui) fn resolve_profile_download(&mut self, cx: &mut Context<Self>) {
-        let Some(download) = self.profile_download.clone() else {
+        let Some(download) = self.profiles.profile_download.clone() else {
             return;
         };
         let workshop_ids = download.share.workshop_ids.clone();
-        if self.download.as_ref().is_some_and(|active| workshop_ids.contains(&active.id))
-            || self.download_queue.iter().any(|(id, _, _)| workshop_ids.contains(id))
+        if self.downloads.download.as_ref().is_some_and(|active| workshop_ids.contains(&active.id))
+            || self.downloads.download_queue.iter().any(|(id, _, _)| workshop_ids.contains(id))
         {
             return;
         }
@@ -215,15 +237,17 @@ impl KnoxApp {
             );
             return;
         }
-        match crate::profiles::resolve_share(&download.share, &self.session.mods) {
+        match crate::profiles::resolve_share(&download.share, &self.shell.session.mods) {
             Ok(mods) => {
-                if let Err(error) = self.session.apply_shared_profile(&download.profile_id, mods) {
+                if let Err(error) =
+                    self.shell.session.apply_shared_profile(&download.profile_id, mods)
+                {
                     self.clear_profile_download();
                     self.fail("Could not finish the profile import", &error, cx);
                     return;
                 }
                 self.clear_profile_download();
-                if let Err(error) = self.session.activate_profile(&download.profile_id) {
+                if let Err(error) = self.shell.session.activate_profile(&download.profile_id) {
                     self.fail("Could not activate the imported profile", &error, cx);
                 } else {
                     self.message(format!("Imported {}", download.name), cx);
@@ -257,8 +281,8 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn close_profile_share(&mut self, cx: &mut Context<Self>) {
-        self.profile_share = None;
-        self.profile_share_input = None;
+        self.profiles.profile_share = None;
+        self.profiles.profile_share_input = None;
         cx.notify();
     }
 
@@ -266,7 +290,7 @@ impl KnoxApp {
         &self,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let Some(share) = self.profile_share.as_ref() else {
+        let Some(share) = self.profiles.profile_share.as_ref() else {
             return div().id("profile-share-empty").into_any_element();
         };
         let importing = share.mode == ProfileShareMode::Import;
@@ -280,7 +304,7 @@ impl KnoxApp {
         let body = {
             let mut body = div().flex().flex_col().gap_2();
             if importing {
-                if let Some(input) = self.profile_share_input.as_ref() {
+                if let Some(input) = self.profiles.profile_share_input.as_ref() {
                     body = body.child(
                         div()
                             .h(px(220.))
@@ -341,7 +365,7 @@ impl KnoxApp {
             ));
         }
 
-        let focus = self.dialog_focus.clone().unwrap_or_else(|| cx.focus_handle());
+        let focus = self.shell.dialog_focus.clone().unwrap_or_else(|| cx.focus_handle());
         modal(
             "profile-share",
             620.,

@@ -9,6 +9,7 @@ impl KnoxApp {
         let mut current = Vec::new();
         for group in IssueGroup::ORDER.into_iter().filter(|group| group.block()) {
             let issues: Vec<_> = self
+                .shell
                 .session
                 .report
                 .issues
@@ -21,15 +22,15 @@ impl KnoxApp {
                 continue;
             }
             let key = group.key();
-            let expanded = self.issues_expanded.contains(key);
+            let expanded = self.mods.issues_expanded.contains(key);
             let toggle = action_button(
                 format!("group-{key}"),
                 if expanded { "Hide" } else { "Show" },
                 if expanded { "expand_more" } else { "chevron_right" },
                 false,
                 cx.listener(move |this, _, _, cx| {
-                    if !this.issues_expanded.remove(key) {
-                        this.issues_expanded.insert(key.to_owned());
+                    if !this.mods.issues_expanded.remove(key) {
+                        this.mods.issues_expanded.insert(key.to_owned());
                     }
                     cx.notify();
                 }),
@@ -59,11 +60,11 @@ impl KnoxApp {
                 }
             }
         }
-        let token = self.blocked_fade_seq.wrapping_add(1);
+        let token = self.mods.blocked_fade_seq.wrapping_add(1);
         let mut used = false;
         let mut matches = vec![false; current.len()];
         let mut next: Vec<BlockedRow> = Vec::new();
-        for row in self.blocked_rows.drain(..) {
+        for row in self.mods.blocked_rows.drain(..) {
             if let Some(index) =
                 current.iter().enumerate().position(|(index, (title, detail, _))| {
                     !matches[index] && *title == row.title && *detail == row.detail
@@ -87,13 +88,13 @@ impl KnoxApp {
                 });
             }
         }
-        self.blocked_rows = next;
+        self.mods.blocked_rows = next;
         if used {
-            self.blocked_fade_seq = token;
+            self.mods.blocked_fade_seq = token;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(220)).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.blocked_rows.retain(|row| row.resolved != Some(token));
+                    this.mods.blocked_rows.retain(|row| row.resolved != Some(token));
                     cx.notify();
                 });
             })
@@ -101,10 +102,11 @@ impl KnoxApp {
         }
 
         let active_name = self
+            .shell
             .session
             .active_profile()
             .map_or_else(|| "No profile".to_owned(), |profile| profile.name.clone());
-        let live = self.session.report.blocks();
+        let live = self.shell.session.report.blocks();
         let mut rows = div()
             .w_full()
             .flex()
@@ -113,8 +115,8 @@ impl KnoxApp {
             .border_1()
             .border_color(rgb(RULE))
             .overflow_hidden();
-        let total = self.blocked_rows.len();
-        for (index, row) in self.blocked_rows.iter().enumerate() {
+        let total = self.mods.blocked_rows.len();
+        for (index, row) in self.mods.blocked_rows.iter().enumerate() {
             let last = index + 1 == total;
             if row.resolved.is_some() {
                 let faded = div()
@@ -232,14 +234,14 @@ impl KnoxApp {
             );
         }
 
-        let focus = self.dialog_focus.clone().expect("dialog focus");
+        let focus = self.shell.dialog_focus.clone().expect("dialog focus");
         modal(
             "blocked",
             640.,
             None,
             &focus,
             cx.listener(|this, _, _, cx| {
-                this.blocked_dialog = false;
+                this.mods.blocked_dialog = false;
                 cx.notify();
             }),
             move |dialog| {
@@ -285,14 +287,14 @@ impl KnoxApp {
                                                     .text_color(rgb(MUTED))
                                                     .child(format!(
                                                         "{active_name} \u{00b7} {}",
-                                                        loader_label(self.session.loader)
+                                                        loader_label(self.shell.session.loader)
                                                     )),
                                             ),
                                     ),
                             )
                             .child(
                                 close_button("blocked-close", cx.listener(|this, _, _, cx| {
-                                    this.blocked_dialog = false;
+                                    this.mods.blocked_dialog = false;
                                     cx.notify();
                                 })),
                             ),
@@ -358,7 +360,7 @@ impl KnoxApp {
                                     .text_color(rgb(MUTED))
                                     .hover(hover_text)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.blocked_dialog = false;
+                                        this.mods.blocked_dialog = false;
                                         this.dismiss_menus(cx);
                                         this.open_logs_folder(cx);
                                     }))
@@ -381,7 +383,7 @@ impl KnoxApp {
                                             .text_color(rgb(MUTED))
                                             .hover(hover_surface)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.blocked_dialog = false;
+                                                this.mods.blocked_dialog = false;
                                                 cx.notify();
                                             }))
                                             .child("Cancel"),
@@ -399,7 +401,7 @@ impl KnoxApp {
                                             .text_color(rgb(ACCENT))
                                             .hover(hover_surface)
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.blocked_dialog = false;
+                                                this.mods.blocked_dialog = false;
                                                 this.do_launch(window, cx);
                                             }))
                                             .child("Launch anyway"),
@@ -416,7 +418,8 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) -> (String, String, Vec<gpui_kit::AnyElement>) {
         let name_of = |id: &str| {
-            self.session
+            self.shell
+                .session
                 .mods
                 .iter()
                 .find(|item| item.id == id)
@@ -436,7 +439,11 @@ impl KnoxApp {
                             "block",
                             false,
                             cx.listener(move |this, _, _, cx| {
-                                match this.session.disable_mods(std::slice::from_ref(&remove_id)) {
+                                match this
+                                    .shell
+                                    .session
+                                    .disable_mods(std::slice::from_ref(&remove_id))
+                                {
                                     Ok(_) => this.message("Removed from the set", cx),
                                     Err(error) => this.fail("Could not update set", &error, cx),
                                 }
@@ -450,8 +457,8 @@ impl KnoxApp {
                             true,
                             cx.listener(move |this, _, window, cx| {
                                 this.set_browse_query(&install_id, window, cx);
-                                this.browse_page = 1;
-                                this.blocked_dialog = false;
+                                this.browse.browse_page = 1;
+                                this.mods.blocked_dialog = false;
                                 this.go(Screen::Browse, cx);
                                 this.fetch_browse(cx);
                             }),
@@ -470,7 +477,7 @@ impl KnoxApp {
                         "check",
                         true,
                         cx.listener(move |this, _, _, cx| {
-                            match this.session.toggle(&requirement_id, true) {
+                            match this.shell.session.toggle(&requirement_id, true) {
                                 Ok(()) => this.message("Requirement enabled", cx),
                                 Err(error) => this.fail("Could not enable", &error, cx),
                             }
@@ -484,8 +491,8 @@ impl KnoxApp {
                         true,
                         cx.listener(move |this, _, window, cx| {
                             this.set_browse_query(&install_id, window, cx);
-                            this.browse_page = 1;
-                            this.blocked_dialog = false;
+                            this.browse.browse_page = 1;
+                            this.mods.blocked_dialog = false;
                             this.go(Screen::Browse, cx);
                             this.fetch_browse(cx);
                         }),
@@ -508,7 +515,7 @@ impl KnoxApp {
                     format!(
                         "Incompatible with {} \u{00b7} {} cannot share",
                         name_of(second),
-                        loader_label(self.session.loader)
+                        loader_label(self.shell.session.loader)
                     ),
                     vec![
                         action_button(
@@ -517,7 +524,7 @@ impl KnoxApp {
                             "block",
                             false,
                             cx.listener(move |this, _, _, cx| {
-                                match this.session.toggle(&disable_id, false) {
+                                match this.shell.session.toggle(&disable_id, false) {
                                     Ok(()) => this.message("Disabled", cx),
                                     Err(error) => this.fail("Could not disable", &error, cx),
                                 }
@@ -535,7 +542,7 @@ impl KnoxApp {
                     format!(
                         "Needs {} loader \u{00b7} Currently {}",
                         loader_label(needed),
-                        loader_label(self.session.loader)
+                        loader_label(self.shell.session.loader)
                     ),
                     vec![
                         action_button(
@@ -544,7 +551,7 @@ impl KnoxApp {
                             "block",
                             false,
                             cx.listener(move |this, _, _, cx| {
-                                match this.session.toggle(&disable_id, false) {
+                                match this.shell.session.toggle(&disable_id, false) {
                                     Ok(()) => this.message("Disabled", cx),
                                     Err(error) => this.fail("Could not disable", &error, cx),
                                 }
@@ -557,13 +564,20 @@ impl KnoxApp {
                             "swap_horiz",
                             false,
                             cx.listener(move |this, _, _, cx| {
-                                let Some(profile_id) = this.session.active_profile.clone() else {
+                                let Some(profile_id) =
+                                    this.shell.session.profile.active_profile.clone()
+                                else {
                                     this.message("No active profile to update", cx);
                                     return;
                                 };
                                 this.change_profile_loader(&profile_id, needed, cx);
-                                if this.detected_loaders.iter().any(|found| found.kind == needed) {
-                                    this.quickfix_open = false;
+                                if this
+                                    .shell
+                                    .detected_loaders
+                                    .iter()
+                                    .any(|found| found.kind == needed)
+                                {
+                                    this.shell.quickfix_open = false;
                                 }
                             }),
                         )
@@ -584,9 +598,9 @@ impl KnoxApp {
                             "build",
                             true,
                             cx.listener(move |this, _, _, cx| {
-                                match this.session.fix_missing_loader(needed) {
+                                match this.shell.session.fix_missing_loader(needed) {
                                     Ok(removed) => {
-                                        this.blocked_dialog = false;
+                                        this.mods.blocked_dialog = false;
                                         this.message(
                                             format!(
                                                 "Switched to Vanilla and disabled {}",
@@ -607,8 +621,8 @@ impl KnoxApp {
                             false,
                             cx.listener(move |this, _, window, cx| {
                                 this.set_browse_query(&query, window, cx);
-                                this.browse_page = 1;
-                                this.blocked_dialog = false;
+                                this.browse.browse_page = 1;
+                                this.mods.blocked_dialog = false;
                                 this.go(Screen::Browse, cx);
                                 this.fetch_browse(cx);
                             }),
