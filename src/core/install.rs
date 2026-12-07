@@ -85,6 +85,20 @@ pub fn detect_all(env: &DetectEnv) -> Vec<Install> {
                 );
             }
         }
+        if let Some(drive) = std::env::var_os("SystemDrive") {
+            let candidate =
+                PathBuf::from(format!("{}\\GOG Games\\Project Zomboid", drive.to_string_lossy()));
+            push_install(&candidate, &InstallSource::Gog, env, &mut seen, &mut installs);
+        }
+        if let Some(library) = gog_library_path() {
+            push_install(
+                &library.join("Project Zomboid"),
+                &InstallSource::Gog,
+                env,
+                &mut seen,
+                &mut installs,
+            );
+        }
     }
 
     for candidate in &env.manual {
@@ -97,6 +111,22 @@ pub fn detect_all(env: &DetectEnv) -> Vec<Install> {
             .then_with(|| source_rank(&a.source).cmp(&source_rank(&b.source)))
     });
     installs
+}
+
+#[cfg(windows)]
+fn gog_library_path() -> Option<PathBuf> {
+    let program_data = std::env::var_os("ProgramData")?;
+    let text =
+        std::fs::read_to_string(PathBuf::from(program_data).join("GOG.com/Galaxy/config.json"))
+            .ok()?;
+    gog_library_from_config(&text)
+}
+
+#[cfg(any(windows, test))]
+fn gog_library_from_config(text: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let library = value.get("libraryPath")?.as_str()?;
+    Some(PathBuf::from(library))
 }
 
 #[must_use]

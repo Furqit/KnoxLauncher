@@ -273,7 +273,7 @@ impl KnoxApp {
         let title =
             if importing { "Import profile".to_owned() } else { format!("Share {}", share.title) };
         let hint = if importing {
-            "Paste a Knox share code. Every Workshop mod in the profile downloads automatically."
+            "Paste a Knox share code. Every Workshop item in the profile downloads automatically."
         } else {
             "Send this code to another player. It contains the profile name, loader, Workshop items, and load order, compressed to stay small."
         };

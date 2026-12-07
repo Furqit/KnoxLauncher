@@ -23,11 +23,15 @@ fn env(root: &Path) -> DetectEnv {
 }
 
 #[test]
-fn active_profile_follows_enabled_and_forgotten_mods() {
+fn active_profile_should_follow_enabled_and_forgotten_mods() {
     if std::env::var_os("KNOX_PROFILE_SYNC_CHILD").is_none() {
         let temp = TempDir::new().expect("tempdir");
         let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
-            .args(["--exact", "active_profile_follows_enabled_and_forgotten_mods", "--nocapture"])
+            .args([
+                "--exact",
+                "active_profile_should_follow_enabled_and_forgotten_mods",
+                "--nocapture",
+            ])
             .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env("KNOX_PROFILE_SYNC_CHILD", "1")
             .status()
@@ -327,7 +331,7 @@ fn activating_a_profile_without_default_txt_should_fail_and_keep_the_previous_on
 }
 
 #[test]
-fn import_rejects_raw_json() {
+fn import_should_reject_raw_json() {
     let text = r#"{"name":"P","loader":"Vanilla","mods":["A"],"workshop_ids":["42"]}"#;
     assert!(profiles::decode_share(text).is_err());
 }

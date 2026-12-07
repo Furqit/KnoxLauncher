@@ -109,8 +109,9 @@ impl Render for KnoxApp {
         if !self.game_watch_started {
             self.game_watch_started = true;
             cx.spawn(async move |this, cx| {
+                let mut delay = 5;
                 loop {
-                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    cx.background_executor().timer(Duration::from_secs(delay)).await;
                     let pid = cx
                         .background_executor()
                         .spawn(async move { crate::platform::game_pid() })
@@ -133,6 +134,7 @@ impl Render for KnoxApp {
                     {
                         break;
                     }
+                    delay = if running { 15 } else { 5 };
                 }
             })
             .detach();

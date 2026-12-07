@@ -51,7 +51,14 @@ fn save_lines(
 }
 
 fn split_inline_comment(text: &str) -> (&str, &str) {
-    let at = text.find("//").or_else(|| text.find('#')).unwrap_or(text.len());
+    let bytes = text.as_bytes();
+    let at = (0..bytes.len())
+        .find(|&index| {
+            (bytes[index] == b'#' || (bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/')))
+                && index > 0
+                && bytes[index - 1].is_ascii_whitespace()
+        })
+        .unwrap_or(bytes.len());
     text.split_at(at)
 }
 

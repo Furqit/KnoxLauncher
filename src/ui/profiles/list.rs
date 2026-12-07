@@ -238,10 +238,10 @@ impl KnoxApp {
                                     match this.session.activate_profile(&activate_id) {
                                         Ok(()) => {
                                             this.install_missing_profile_loader(cx);
-                                            this.message("Profile loaded", cx);
+                                            this.message("Profile activated", cx);
                                         }
                                         Err(error) => {
-                                            this.fail("Could not load profile", &error, cx)
+                                            this.fail("Could not activate profile", &error, cx)
                                         }
                                     }
                                 }))
@@ -328,9 +328,9 @@ impl KnoxApp {
                         Ok(()) => {
                             this.profile_actions = None;
                             this.install_missing_profile_loader(cx);
-                            this.message("Profile loaded", cx);
+                            this.message("Profile activated", cx);
                         }
-                        Err(error) => this.fail("Could not load profile", &error, cx),
+                        Err(error) => this.fail("Could not activate profile", &error, cx),
                     }
                 }),
             ));

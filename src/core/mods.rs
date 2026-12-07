@@ -94,9 +94,10 @@ impl WorkshopIndex {
 
 #[must_use]
 pub fn discover(install: &Install) -> Vec<InstalledMod> {
+    let game_build = game_build_major(install);
     let mut mods = Vec::new();
     for (root, workshop_id) in mod_roots(install) {
-        if let Some(found) = load_mod(&root, workshop_id) {
+        if let Some(found) = load_mod(&root, workshop_id, game_build) {
             mods.push(found);
         }
     }
@@ -105,7 +106,36 @@ pub fn discover(install: &Install) -> Vec<InstalledMod> {
 }
 
 pub(crate) fn load(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
-    load_mod(root, workshop_id)
+    load_mod(root, workshop_id, None)
+}
+
+fn game_build_major(install: &Install) -> Option<u64> {
+    if let Some(version) =
+        crate::loaders::jar_implementation_version(&install.game_dir.join("projectzomboid.jar"))
+        && let Some(major) = major_from_text(&version)
+    {
+        return Some(major);
+    }
+    if let Ok(text) = std::fs::read_to_string(install.game_dir.join("version.txt"))
+        && let Some(major) = major_from_text(&text)
+    {
+        return Some(major);
+    }
+    if let Ok(text) = std::fs::read_to_string(install.game_dir.join("ProjectZomboid64.json"))
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(version) = value.get("version")
+        && let Some(major) = version.as_str().and_then(major_from_text).or_else(|| version.as_u64())
+    {
+        return Some(major);
+    }
+    None
+}
+
+fn major_from_text(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let text = text.split_once('=').map_or(text, |(_, value)| value.trim());
+    let digits: String = text.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    digits.parse().ok()
 }
 
 fn push_child_dirs(
@@ -167,7 +197,7 @@ fn read_workshop_txt(path: &Path) -> Option<u64> {
     None
 }
 
-fn choose_version_dir(root: &Path) -> Option<PathBuf> {
+fn choose_version_dir(root: &Path, game_build: Option<u64>) -> Option<PathBuf> {
     let mut candidates: Vec<(Vec<u64>, PathBuf)> = Vec::new();
     let entries = std::fs::read_dir(root).ok()?;
     for entry in entries.filter_map(Result::ok) {
@@ -178,13 +208,18 @@ fn choose_version_dir(root: &Path) -> Option<PathBuf> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !name.starts_with("42") {
+        let rank: Vec<u64> = name.split('.').filter_map(|part| part.parse().ok()).collect();
+        let Some(major) = rank.first().copied() else {
+            continue;
+        };
+        if let Some(build) = game_build {
+            if major != build {
+                continue;
+            }
+        } else if !name.starts_with("42") {
             continue;
         }
-        let rank: Vec<u64> = name.split('.').filter_map(|part| part.parse().ok()).collect();
-        if !rank.is_empty() {
-            candidates.push((rank, path));
-        }
+        candidates.push((rank, path));
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     candidates.pop().map(|(_, path)| path)
@@ -315,8 +350,12 @@ fn detect_loader(
     LoaderKind::Vanilla
 }
 
-fn load_mod(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
-    let version_dir = choose_version_dir(root);
+fn load_mod(
+    root: &Path,
+    workshop_id: Option<u64>,
+    game_build: Option<u64>,
+) -> Option<InstalledMod> {
+    let version_dir = choose_version_dir(root, game_build);
     let common = root.join("common");
     let mut fields = HashMap::new();
     let mut found = false;

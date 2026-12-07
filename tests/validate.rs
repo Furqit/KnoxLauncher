@@ -194,7 +194,7 @@ fn validate_should_allow_the_loader_once_its_files_are_present() {
 }
 
 #[test]
-fn validate_ignores_loader_requirements() {
+fn validate_should_ignore_loader_requirements() {
     let mut primary = installed("Primary", LoaderKind::ZombieBuddy);
     primary.requires.push("ZombieBuddy".to_owned());
 
@@ -214,7 +214,7 @@ fn validate_ignores_loader_requirements() {
 }
 
 #[test]
-fn validate_resolves_workshop_requirements_to_installed_mods() {
+fn validate_should_resolve_workshop_requirements_to_installed_mods() {
     let mut primary = installed("Primary", LoaderKind::Vanilla);
     primary.requires.push("3619862853".to_owned());
     let mut dependency = installed("Dependency", LoaderKind::Vanilla);
@@ -230,7 +230,7 @@ fn validate_resolves_workshop_requirements_to_installed_mods() {
 }
 
 #[test]
-fn validate_accepts_an_enabled_workshop_requirement() {
+fn validate_should_accept_an_enabled_workshop_requirement() {
     let mut primary = installed("Primary", LoaderKind::Vanilla);
     primary.requires.push("3619862853".to_owned());
     let mut dependency = installed("Dependency", LoaderKind::Vanilla);

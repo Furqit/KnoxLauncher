@@ -289,7 +289,7 @@ impl KnoxApp {
                             }),
                     )
                     .child(sans(div(), 12.).text_color(rgb(MUTED)).child(
-                        "Used to sideload Workshop mods locally without Steam subscriptions.",
+                        "Used to sideload Workshop items locally without Steam subscriptions.",
                     )),
             );
 

@@ -119,11 +119,12 @@ fn manifest_version<R: Read + Seek>(reader: R) -> Option<String> {
     })
 }
 
+pub(crate) fn jar_implementation_version(path: &Path) -> Option<String> {
+    std::fs::File::open(path).ok().and_then(manifest_version)
+}
+
 fn jar_version(path: &Path) -> String {
-    std::fs::File::open(path)
-        .ok()
-        .and_then(manifest_version)
-        .unwrap_or_else(|| UNKNOWN_VERSION.to_owned())
+    jar_implementation_version(path).unwrap_or_else(|| UNKNOWN_VERSION.to_owned())
 }
 
 fn proxy_in(dir: &Path) -> Option<PathBuf> {

@@ -89,7 +89,7 @@ impl KnoxApp {
                         sans(div().truncate(), 14.)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child(active.unwrap_or_else(|| "Current set".to_owned())),
+                            .child(active.unwrap_or_else(|| "No profile".to_owned())),
                     )
                     .child(icon(div(), 16.).text_color(rgb(MUTED)).child(if self.profile_menu {
                         "unfold_less"
@@ -144,7 +144,7 @@ impl KnoxApp {
                             move || tag
                         })
                         .role(gpui_kit::Role::Button)
-                        .aria_label(format!("Load profile {}", profile.name))
+                        .aria_label(format!("Activate profile {}", profile.name))
                         .aria_selected(is_active)
                         .interactive()
                         .flex()
@@ -161,9 +161,9 @@ impl KnoxApp {
                                 Ok(()) => {
                                     this.dismiss_menus(cx);
                                     this.install_missing_profile_loader(cx);
-                                    this.message("Profile loaded", cx);
+                                    this.message("Profile activated", cx);
                                 }
-                                Err(error) => this.fail("Could not load profile", &error, cx),
+                                Err(error) => this.fail("Could not activate profile", &error, cx),
                             }
                         }))
                         .child(

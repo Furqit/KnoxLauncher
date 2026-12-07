@@ -103,7 +103,7 @@ impl KnoxApp {
         let active_name = self
             .session
             .active_profile()
-            .map_or_else(|| "Current set".to_owned(), |profile| profile.name.clone());
+            .map_or_else(|| "No profile".to_owned(), |profile| profile.name.clone());
         let live = self.session.report.blocks();
         let mut rows = div()
             .w_full()

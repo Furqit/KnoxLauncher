@@ -176,7 +176,7 @@ impl KnoxApp {
         };
         let direct_leaf = loader == Some(LoaderKind::Leaf) && !use_steam && !steamcmd_ready;
         if purpose == DownloadPurpose::Mod && steam_source && !use_steam {
-            self.warn("Steam is not running. Launch Steam to download Workshop mods.", cx);
+            self.warn("Steam is not running. Launch Steam to download Workshop items.", cx);
             return;
         }
         if let Some(kind) = loader.filter(|kind| *kind != LoaderKind::Leaf)
