@@ -236,6 +236,7 @@ impl Session {
     fn load_target(&mut self, index: usize, infer: bool) -> Result<(), AppError> {
         let target = self.targets.get(index).cloned().ok_or(AppError::NoTarget)?;
         let install = self.install.as_ref().ok_or(AppError::NoInstall)?;
+        let _ = crate::installer::remove_stale_cache_copies(install, self.game_running);
         let list = self.read_list(&target)?;
         let mods = mods::discover(install);
         if infer {

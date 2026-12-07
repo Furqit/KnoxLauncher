@@ -36,11 +36,25 @@ impl KnoxApp {
             .child(self.page_button("Next", next, enabled && can_next, cx))
     }
 
-    pub(in crate::ui) fn render_browse(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(in crate::ui) fn sync_browse_focus(&mut self, cx: &mut Context<Self>) {
+        let visible: Vec<String> = self
+            .browse_items
+            .iter()
+            .filter(|item| self.browse_keeps(item))
+            .map(|item| item.id.clone())
+            .collect();
+        self.browse_visible.clone_from(&visible);
+        if self.browse_focus.as_deref().is_none_or(|id| !visible.iter().any(|entry| entry == id)) {
+            self.browse_focus = visible.first().cloned();
+        }
+        for id in &visible {
+            if !self.browse_handles.contains_key(id) {
+                self.browse_handles.insert(id.clone(), cx.focus_handle());
+            }
+        }
+    }
+
+    pub(in crate::ui) fn render_browse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let field = search_field(self.browse_input.as_ref(), None);
 
         let filters_on = self.browse_filters.active_count();
@@ -139,17 +153,6 @@ impl KnoxApp {
 
         let items: Vec<&workshop::WorkshopItem> =
             self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
-
-        let visible: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
-        self.browse_visible.clone_from(&visible);
-        if self.browse_focus.as_deref().is_none_or(|id| !visible.iter().any(|entry| entry == id)) {
-            self.browse_focus = visible.first().cloned();
-        }
-        for id in &visible {
-            if !self.browse_handles.contains_key(id) {
-                self.browse_handles.insert(id.clone(), cx.focus_handle());
-            }
-        }
 
         if items.is_empty() {
             let filtered = self.browse_filters.active_count() > 0;

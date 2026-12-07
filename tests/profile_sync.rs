@@ -327,13 +327,7 @@ fn activating_a_profile_without_default_txt_should_fail_and_keep_the_previous_on
 }
 
 #[test]
-fn share_import_should_require_numeric_workshop_ids_and_dedupe_mods() {
-    let text =
-        r#"{"id":"","name":"P","loader":"Vanilla","mods":["A","A"],"workshop_ids":["42","42"]}"#;
-    let profile = profiles::decode_share(text).expect("decode profile");
-    assert_eq!(profile.mods, ["A"]);
-    assert_eq!(profile.workshop_ids, ["42"]);
-
-    let bad = r#"{"id":"","name":"P","loader":"Vanilla","mods":["A"],"workshop_ids":["abc"]}"#;
-    assert!(profiles::decode_share(bad).is_err());
+fn import_rejects_raw_json() {
+    let text = r#"{"name":"P","loader":"Vanilla","mods":["A"],"workshop_ids":["42"]}"#;
+    assert!(profiles::decode_share(text).is_err());
 }

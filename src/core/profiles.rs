@@ -110,43 +110,6 @@ pub fn resolve_share(
     crate::core::share::resolve(shared, installed)
 }
 
-#[derive(serde::Deserialize)]
-struct ShareProfile {
-    name: String,
-    loader: LoaderKind,
-    #[serde(default)]
-    mods: Vec<String>,
-    #[serde(default)]
-    workshop_ids: Vec<String>,
-}
-
 pub fn decode_share(text: &str) -> io::Result<SharedProfile> {
-    let text = text.trim();
-    if text.starts_with('{') {
-        let profile: ShareProfile = serde_json::from_str(text).map_err(io::Error::other)?;
-        if let Some(bad) = profile.mods.iter().find(|id| !crate::core::share::valid_mod_id(id)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("that profile contains an invalid mod id: {bad}"),
-            ));
-        }
-        if let Some(bad) =
-            profile.workshop_ids.iter().find(|id| !crate::core::share::valid_workshop_id(id))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("that profile contains an invalid Workshop id: {bad}"),
-            ));
-        }
-        return Ok(SharedProfile {
-            name: profile.name,
-            loader: profile.loader,
-            workshop_ids: crate::core::share::dedupe(profile.workshop_ids),
-            mods: crate::core::share::dedupe(profile.mods),
-            order: None,
-            counts: Vec::new(),
-            hashes: Vec::new(),
-        });
-    }
-    crate::core::share::decode(text)
+    crate::core::share::decode(text.trim())
 }

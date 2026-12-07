@@ -1,5 +1,64 @@
 use super::*;
 
+impl KnoxApp {
+    fn current_detail(&self) -> Option<String> {
+        self.detail.clone().filter(|id| self.session.mods.iter().any(|item| &item.id == id))
+    }
+
+    fn sync_ui_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_session_derived();
+        self.sync_browse_focus(cx);
+
+        if self
+            .browse_open
+            .as_ref()
+            .is_some_and(|id| !self.browse_items.iter().any(|item| &item.id == id))
+        {
+            self.browse_open = None;
+        }
+        let detail_id = self.current_detail();
+        let overlay_key = if self.confirm.is_some() {
+            Some("confirm".to_owned())
+        } else if let Some(id) = &detail_id {
+            Some(format!("detail:{id}"))
+        } else if self.blocked_dialog {
+            Some("blocked".to_owned())
+        } else if let Some(id) = &self.browse_open {
+            Some(format!("browse:{id}"))
+        } else if self.quickfix_open {
+            Some("quickfix".to_owned())
+        } else if self.profile_share.is_some() {
+            Some("profile-share".to_owned())
+        } else if self.profile_dialog.is_some() {
+            Some("profile".to_owned())
+        } else if self.config_edit.is_some() {
+            Some("config".to_owned())
+        } else {
+            None
+        };
+        if overlay_key != self.dialog_key {
+            let was_open = self.dialog_key.is_some();
+            self.dialog_key = overlay_key.clone();
+            if overlay_key.is_some() {
+                if !was_open && self.return_focus.is_none() {
+                    self.return_focus = window.focused(cx);
+                }
+                if self.dialog_focus.is_none() {
+                    self.dialog_focus = Some(cx.focus_handle());
+                }
+                if let Some(handle) = self.dialog_focus.clone() {
+                    window.focus(&handle, cx);
+                }
+            } else if let Some(handle) = self.return_focus.take() {
+                window.focus(&handle, cx);
+            }
+        }
+        if self.blocked_dialog && self.session.report.can_launch() {
+            self.blocked_dialog = false;
+        }
+    }
+}
+
 impl Render for KnoxApp {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -9,7 +68,7 @@ impl Render for KnoxApp {
                 self.resume_profile_download(cx);
             }
         }
-        self.sync_session_derived();
+        self.sync_ui_state(window, cx);
         if !self.discovery_started {
             self.discovery_started = true;
             self.rediscover(
@@ -135,57 +194,6 @@ impl Render for KnoxApp {
             Screen::Settings => self.render_settings(window, cx),
         };
 
-        let detail_id =
-            self.detail.clone().filter(|id| self.session.mods.iter().any(|item| &item.id == id));
-
-        if self
-            .browse_open
-            .as_ref()
-            .is_some_and(|id| !self.browse_items.iter().any(|item| &item.id == id))
-        {
-            self.browse_open = None;
-        }
-        let overlay_key = if self.confirm.is_some() {
-            Some("confirm".to_owned())
-        } else if let Some(id) = &detail_id {
-            Some(format!("detail:{id}"))
-        } else if self.blocked_dialog {
-            Some("blocked".to_owned())
-        } else if let Some(id) = &self.browse_open {
-            Some(format!("browse:{id}"))
-        } else if self.quickfix_open {
-            Some("quickfix".to_owned())
-        } else if self.profile_share.is_some() {
-            Some("profile-share".to_owned())
-        } else if self.profile_dialog.is_some() {
-            Some("profile".to_owned())
-        } else if self.config_edit.is_some() {
-            Some("config".to_owned())
-        } else {
-            None
-        };
-        if overlay_key != self.dialog_key {
-            let was_open = self.dialog_key.is_some();
-            self.dialog_key = overlay_key.clone();
-            if overlay_key.is_some() {
-                if !was_open && self.return_focus.is_none() {
-                    self.return_focus = window.focused(cx);
-                }
-                if self.dialog_focus.is_none() {
-                    self.dialog_focus = Some(cx.focus_handle());
-                }
-                if let Some(handle) = self.dialog_focus.clone() {
-                    window.focus(&handle, cx);
-                }
-            } else if let Some(handle) = self.return_focus.take() {
-                window.focus(&handle, cx);
-            }
-        }
-
-        if self.blocked_dialog && self.session.report.can_launch() {
-            self.blocked_dialog = false;
-        }
-
         let update_banner = self.render_update_banner(cx);
         let mut root = div()
             .relative()
@@ -307,6 +315,7 @@ impl Render for KnoxApp {
 
         self.ensure_profile_input(window, cx);
         self.ensure_profile_share_input(window, cx);
+        let detail_id = self.current_detail();
         if let Some(id) = detail_id.as_ref()
             && let Some(index) = self.session.mods.iter().position(|item| &item.id == id)
         {

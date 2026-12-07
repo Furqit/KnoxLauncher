@@ -1,5 +1,5 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::model::Install;
 use crate::mods::{self, InstalledMod};
@@ -41,4 +41,51 @@ pub fn remove_cache_copies(install: &Install, id: &str) -> io::Result<usize> {
         removed += 1;
     }
     Ok(removed)
+}
+
+pub fn remove_stale_cache_copies(install: &Install, game_running: bool) -> io::Result<usize> {
+    if game_running {
+        return Ok(0);
+    }
+    let Some(steamapps) = crate::install::steamapps_root(&install.game_dir) else {
+        return Ok(0);
+    };
+    let content = crate::steam::workshop_content(&steamapps);
+    let entries = match std::fs::read_dir(install.cache_dir.join("mods")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(item) = mods::load(&dir, None) else {
+            continue;
+        };
+        let Some(workshop) = item.workshop_id else {
+            continue;
+        };
+        let library = content.join(workshop.to_string());
+        if !library.is_dir() || !library_has_mod(&library, &item.id, workshop) {
+            continue;
+        }
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn library_has_mod(item: &Path, id: &str, workshop: u64) -> bool {
+    ["mods", "Contents/mods"].iter().any(|container| {
+        std::fs::read_dir(item.join(container)).is_ok_and(|entries| {
+            entries.filter_map(Result::ok).any(|entry| {
+                let dir = entry.path();
+                dir.is_dir() && mods::load(&dir, Some(workshop)).is_some_and(|found| found.id == id)
+            })
+        })
+    })
 }

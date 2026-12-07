@@ -87,7 +87,7 @@ impl KnoxApp {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .default_value(text)
-                    .placeholder("Paste a Knox share code or one profile JSON")
+                    .placeholder("Paste a Knox share code")
             });
             let handle = input.read(cx).focus_handle(cx).clone();
             window.focus(&handle, cx);
@@ -273,7 +273,7 @@ impl KnoxApp {
         let title =
             if importing { "Import profile".to_owned() } else { format!("Share {}", share.title) };
         let hint = if importing {
-            "Paste a Knox share code or one profile's JSON. Every Workshop mod in the profile downloads automatically."
+            "Paste a Knox share code. Every Workshop mod in the profile downloads automatically."
         } else {
             "Send this code to another player. It contains the profile name, loader, Workshop items, and load order, compressed to stay small."
         };
