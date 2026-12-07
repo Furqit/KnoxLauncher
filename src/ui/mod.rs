@@ -470,6 +470,7 @@ struct ShellState {
     workshop_index: crate::mods::WorkshopIndex,
     game_running: bool,
     game_pid: Option<u32>,
+    launched_pid: Option<u32>,
     game_watch_started: bool,
 }
 

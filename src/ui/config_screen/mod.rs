@@ -307,15 +307,7 @@ impl KnoxApp {
                 .child(rail)
                 .child(panel)
         } else {
-            div()
-                .w_full()
-                .max_w(px(PAGE_FORM_WIDTH))
-                .mx_auto()
-                .flex()
-                .items_start()
-                .gap_6()
-                .child(rail)
-                .child(panel)
+            div().w_full().flex().items_start().gap_6().child(rail).child(panel)
         }
     }
 

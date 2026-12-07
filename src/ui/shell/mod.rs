@@ -168,6 +168,7 @@ impl KnoxApp {
                 workshop_index: crate::mods::WorkshopIndex::default(),
                 game_running: false,
                 game_pid: None,
+                launched_pid: None,
                 game_watch_started: false,
             },
             updates: UpdatesState {

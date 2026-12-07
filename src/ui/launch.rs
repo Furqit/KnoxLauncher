@@ -11,9 +11,12 @@ impl KnoxApp {
     }
 
     pub(super) fn stop_game(&mut self, cx: &mut Context<Self>) {
-        let pid = self.shell.game_pid.or_else(crate::platform::game_pid);
+        let pid =
+            self.shell.launched_pid.or(self.shell.game_pid).or_else(crate::platform::game_pid);
         let Some(pid) = pid else {
             self.shell.game_running = false;
+            self.shell.game_pid = None;
+            self.shell.launched_pid = None;
             self.shell.session.game_running = false;
             self.message("Game is not running", cx);
             return;
@@ -22,6 +25,7 @@ impl KnoxApp {
             Ok(()) => {
                 self.shell.game_running = false;
                 self.shell.game_pid = None;
+                self.shell.launched_pid = None;
                 self.shell.session.game_running = false;
                 self.message("Game stopped", cx);
             }
@@ -38,6 +42,7 @@ impl KnoxApp {
             Ok(mut child) => {
                 self.shell.game_running = true;
                 self.shell.game_pid = Some(child.id());
+                self.shell.launched_pid = Some(child.id());
                 self.shell.session.game_running = true;
                 self.message("Game launched", cx);
                 if self.shell.session.profile.settings.minimize_on_launch {
@@ -49,6 +54,7 @@ impl KnoxApp {
                         Ok(status) => {
                             this.shell.game_running = false;
                             this.shell.game_pid = None;
+                            this.shell.launched_pid = None;
                             this.shell.session.game_running = false;
                             this.message(format!("Launch exited with {}", exit_text(status)), cx);
                         }

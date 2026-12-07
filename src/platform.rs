@@ -85,20 +85,31 @@ pub fn game_pid() -> Option<u32> {
 pub fn stop_game(pid: u32) -> std::io::Result<()> {
     let pid = pid.to_string();
     #[cfg(windows)]
-    let mut command = hidden_command("taskkill");
-    #[cfg(not(windows))]
-    let mut command = hidden_command("kill");
-    if cfg!(windows) {
-        command.args(["/PID", &pid, "/T", "/F"]);
-    } else {
-        let group = format!("-{pid}");
-        command.args(["-TERM", "--", group.as_str()]);
+    {
+        let status = hidden_command("taskkill").args(["/PID", &pid, "/T", "/F"]).status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("stop failed: {status}")))
+        };
     }
-    let status = command.status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!("stop failed: {status}")))
+    #[cfg(not(windows))]
+    {
+        let alive = hidden_command("kill").args(["-0", pid.as_str()]).status();
+        if !alive.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+        let group = format!("-{pid}");
+        let status = hidden_command("kill").args(["-TERM", "--", group.as_str()]).status()?;
+        if status.success() {
+            return Ok(());
+        }
+        let status = hidden_command("kill").args(["-TERM", pid.as_str()]).status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("stop failed: {status}")))
+        }
     }
 }
 
