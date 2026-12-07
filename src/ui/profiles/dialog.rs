@@ -12,7 +12,7 @@ impl KnoxApp {
         let active_name = self
             .session
             .active_profile()
-            .map_or_else(|| "the current set".to_owned(), |profile| profile.name.clone());
+            .map_or_else(|| "the current profile".to_owned(), |profile| profile.name.clone());
         let copy = self.profile_copy;
 
         let saved_path = crate::profiles::path().map_or_else(
@@ -47,6 +47,8 @@ impl KnoxApp {
         let copy_row = div()
             .id("profile-copy-toggle")
             .tag(|| "profile-copy-toggle".to_string())
+            .role(gpui_kit::Role::CheckBox)
+            .aria_label("Copy current mods")
             .interactive()
             .flex()
             .items_start()
@@ -104,65 +106,31 @@ impl KnoxApp {
             }),
             move |dialog| {
                 dialog
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_4()
-                            .pl_6()
-                            .pr_4()
-                            .py_4()
-                            .border_b_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                sans(div(), 18.)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child(title),
-                            )
-                            .child(close_button(
-                                "profile-close",
-                                cx.listener(|this, _, _, cx| {
-                                    this.profile_dialog = None;
-                                    this.profile_rename = None;
-                                    this.profile_input = None;
-                                    cx.notify();
-                                }),
-                            )),
-                    )
+                    .child(dialog_header(
+                        title,
+                        None,
+                        "profile-close",
+                        cx.listener(|this, _, _, cx| {
+                            this.profile_dialog = None;
+                            this.profile_rename = None;
+                            this.profile_input = None;
+                            cx.notify();
+                        }),
+                    ))
                     .child(body)
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_6()
-                            .py_3()
-                            .bg(rgb(SIDEBAR))
-                            .border_t_1()
-                            .border_color(rgb(RULE))
+                        dialog_footer()
                             .child(self.text_button("Cancel", "profile-cancel", cx, |this, cx| {
                                 this.profile_dialog = None;
                                 this.profile_rename = None;
                                 this.profile_input = None;
                                 cx.notify();
                             }))
-                            .child(
-                                sans(div(), 11.)
-                                    .id("profile-commit")
-                                    .tag(|| "profile-commit".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(BLUE))
-                                    .text_color(rgb(INK))
-                                    .hover(hover_dim)
-                                    .on_click(cx.listener(|this, _, _, cx| this.commit_profile(cx)))
-                                    .child(primary),
-                            ),
+                            .child(primary_button(
+                                "profile-commit",
+                                primary,
+                                cx.listener(|this, _, _, cx| this.commit_profile(cx)),
+                            )),
                     )
             },
         )

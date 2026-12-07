@@ -6,23 +6,14 @@ impl KnoxApp {
         item: &workshop::WorkshopItem,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let installed = self.browse_installed.contains(&item.id);
+        let installed = self.workshop_installed(&item.id);
         let has_update = installed && self.browse_updates.contains(&item.id);
         let display_title = workshop::display_title(item);
         let display_creator = workshop::display_creator(item);
-        let loader = self
-            .session
-            .mods
-            .iter()
-            .find(|entry| entry.workshop_matches(&item.id))
-            .map(|entry| entry.loader);
+        let loader = self.mod_for_workshop(&item.id).map(|entry| entry.loader);
         let steam = workshop::steam_url(&item.id);
         let page = workshop::page_url(&item.id);
-        let preview = if self.browse_previews.contains(&item.id) {
-            workshop::display_thumbnail(&item.id)
-        } else {
-            None
-        };
+        let preview = self.browse_previews.get(&item.id).cloned();
         let updated = if item.time_updated == 0 {
             "Unknown".to_owned()
         } else {
@@ -46,7 +37,7 @@ impl KnoxApp {
             .collect::<Vec<_>>()
             .join(" / ");
         let mut tags = div().flex().items_center().gap_2().flex_wrap();
-        for tag in &item.tags {
+        for tag in item.tags.iter().filter(|tag| !tag.starts_with("Build")) {
             tags = tags.child(
                 mono(div(), 9.)
                     .px_2()
@@ -58,15 +49,7 @@ impl KnoxApp {
             );
         }
         if installed {
-            tags = tags.child(
-                mono(div(), 9.)
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(rgb(BADGE_INSTALLED_BG))
-                    .text_color(rgb(BADGE_INSTALLED_FG))
-                    .child("Installed"),
-            );
+            tags = tags.child(badge("Installed", BADGE_INSTALLED_FG, BADGE_INSTALLED_BG));
         }
 
         let mut cover =
@@ -95,12 +78,12 @@ impl KnoxApp {
 
         let mut info = div().flex().flex_col().gap_1();
         for (label, value) in [
-            ("Creator", display_creator.clone()),
+            ("Author", display_creator.clone()),
             ("Updated", updated),
             ("Build", if build.is_empty() { "Any".to_owned() } else { build }),
             ("Size", size_text(item.file_size)),
             ("Subscribers", compact(item.subscriptions).to_string()),
-            ("Workshop ID", item.id.clone()),
+            ("Mod ID", item.id.clone()),
             (
                 "Loader",
                 loader.map_or_else(|| "Workshop".to_owned(), |kind| loader_label(kind).to_owned()),
@@ -177,7 +160,7 @@ impl KnoxApp {
                                 .child(format!(
                                     "{} subscriber{}",
                                     compact(item.subscriptions),
-                                    if item.subscriptions == 1 { "" } else { "s" }
+                                    plural(item.subscriptions)
                                 )),
                         )
                     }),
@@ -231,7 +214,7 @@ impl KnoxApp {
                                 sans(div(), 13.)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT))
-                                    .child("Descriptions"),
+                                    .child("Description"),
                             ),
                     )
                     .child(close),
@@ -273,6 +256,8 @@ impl KnoxApp {
                                 sans(div(), 11.)
                                     .id("workshop-refresh")
                                     .tag(|| "workshop-refresh".to_string())
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label("Refresh mods")
                                     .interactive()
                                     .px_3()
                                     .py_1()
@@ -297,6 +282,8 @@ impl KnoxApp {
                             sans(div(), 11.)
                                 .id("workshop-page")
                                 .tag(|| "workshop-page".to_string())
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("Workshop page")
                                 .interactive()
                                 .px_3()
                                 .py_1()
@@ -315,6 +302,8 @@ impl KnoxApp {
                                 sans(div(), 11.)
                                     .id("workshop-install")
                                     .tag(|| "workshop-install".to_string())
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label("Install mod")
                                     .interactive()
                                     .px_4()
                                     .py_1()
@@ -343,6 +332,8 @@ impl KnoxApp {
                                 sans(div(), 11.)
                                     .id("workshop-update")
                                     .tag(|| "workshop-update".to_string())
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label("Update mod")
                                     .interactive()
                                     .px_4()
                                     .py_1()
@@ -367,6 +358,8 @@ impl KnoxApp {
                                 sans(div(), 11.)
                                     .id("workshop-uninstall")
                                     .tag(|| "workshop-uninstall".to_string())
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label("Uninstall mod")
                                     .interactive()
                                     .px_4()
                                     .py_1()
@@ -393,6 +386,8 @@ impl KnoxApp {
                             sans(div(), 11.)
                                 .id("workshop-steam")
                                 .tag(|| "workshop-steam".to_string())
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("Open in Steam")
                                 .interactive()
                                 .px_3()
                                 .py_1()

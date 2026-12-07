@@ -7,8 +7,8 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn browse_keeps(&self, item: &workshop::WorkshopItem) -> bool {
-        let installed = self.browse_installed.contains(&item.id);
-        let local = self.session.mods.iter().find(|entry| entry.workshop_matches(&item.id));
+        let installed = self.workshop_installed(&item.id);
+        let local = self.mod_for_workshop(&item.id);
         if self.browse_filters.hide_installed && installed {
             return false;
         }
@@ -48,8 +48,7 @@ impl KnoxApp {
         item: &workshop::WorkshopItem,
         times: &std::collections::HashMap<String, u64>,
     ) -> bool {
-        let Some(local) = self.session.mods.iter().find(|entry| entry.workshop_matches(&item.id))
-        else {
+        let Some(local) = self.mod_for_workshop(&item.id) else {
             return false;
         };
         let stamp = times.get(&item.id).copied().or_else(|| {
@@ -205,7 +204,7 @@ impl KnoxApp {
                 },
             ));
         }
-        content = content.child(Self::filter_group("Bytecode (.jar)", bytecode));
+        content = content.child(Self::filter_group("Bytecode", bytecode));
 
         let mut toggles =
             div().flex().flex_col().gap_1().pt_2().border_t_1().border_color(rgb(RULE));
@@ -244,45 +243,18 @@ impl KnoxApp {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(RULE))
-                .child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!(
-                    "{} filter{}",
-                    active,
-                    if active == 1 { "" } else { "s" }
-                )))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            sans(div(), 10.)
-                                .id("browse-reset")
-                                .tag(|| "browse-reset".to_string())
-                                .interactive()
-                                .text_color(rgb(ACCENT))
-                                .hover(hover_text)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reset_browse_filters(cx);
-                                }))
-                                .child("Reset filters"),
-                        )
-                        .child(
-                            sans(div(), 10.)
-                                .id("browse-apply-filters")
-                                .tag(|| "browse-apply-filters".to_string())
-                                .interactive()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.))
-                                .bg(rgb(BLUE))
-                                .text_color(rgb(INK))
-                                .hover(hover_dim)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.apply_browse_filters(cx);
-                                }))
-                                .child("Apply"),
-                        ),
-                ),
+                    mono(div(), 9.)
+                        .text_color(rgb(MUTED))
+                        .child(counted(active, "filter", "filters")),
+                )
+                .child(div().flex().items_center().gap_2().child(self.filter_footer(
+                    "browse-reset",
+                    "browse-apply-filters",
+                    cx,
+                    |this, _, cx| this.reset_browse_filters(cx),
+                    |this, cx| this.apply_browse_filters(cx),
+                ))),
         )
     }
 
@@ -334,6 +306,7 @@ impl KnoxApp {
             .aria_label(label)
             .focusable()
             .tab_stop(enabled)
+            .focus_visible(|style| style.shadow(vec![focus_ring()]))
             .when(enabled, |el| {
                 el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                     if label == "Next" {

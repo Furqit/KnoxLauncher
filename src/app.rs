@@ -5,9 +5,8 @@ use crate::activefile::{self, ActiveList};
 use crate::install::{self, DetectEnv};
 use crate::launch;
 use crate::loaders;
-use crate::model::{Install, InstallSource, LoaderKind, Target, TargetKind};
+use crate::model::{Install, InstallSource, LoaderKind, Target};
 use crate::mods::{self, InstalledMod};
-use crate::profile;
 use crate::store;
 use crate::targets;
 use crate::validate::{self, Report};
@@ -27,11 +26,7 @@ pub enum AppError {
     #[error(transparent)]
     ActiveList(#[from] activefile::ActiveListError),
     #[error(transparent)]
-    Target(#[from] targets::TargetError),
-    #[error(transparent)]
     Write(#[from] store::WriteError),
-    #[error(transparent)]
-    Profile(#[from] profile::ProfileError),
     #[error(transparent)]
     Launch(#[from] launch::LaunchError),
     #[error(transparent)]
@@ -48,6 +43,7 @@ pub struct Session {
     pub list: Option<ActiveList>,
     pub mods: Vec<InstalledMod>,
     pub report: Report,
+    pub game_running: bool,
     pub loader: LoaderKind,
     pub loaders: Vec<loaders::DetectedLoader>,
     pub revision: u64,
@@ -63,10 +59,6 @@ fn now_millis() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-fn is_server(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
-}
-
 fn empty_list_text() -> String {
     "VERSION = 1,\n\nmods\n{\n}\n\nmaps\n{\n}\n".to_owned()
 }
@@ -77,6 +69,18 @@ fn read_text(path: &Path) -> Result<Option<String>, AppError> {
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(AppError::Io { path: path.to_path_buf(), source }),
     }
+}
+
+pub fn toggle_path(path: &Path, id: &str, enabled: bool, force: bool) -> Result<(), AppError> {
+    let text = read_text(path)?.unwrap_or_else(empty_list_text);
+    let mut list = activefile::parse(&text)?;
+    activefile::toggle_id(&mut list.mods, id, enabled);
+    let written = activefile::replace_mods(&text, &list.mods)?;
+    let guarded = !force && store::game_running();
+    store::write_guarded(path, written.as_bytes(), guarded).map_err(|source| AppError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::other(source),
+    })
 }
 
 impl Session {
@@ -106,6 +110,7 @@ impl Session {
             list: None,
             mods: Vec::new(),
             report: Report::default(),
+            game_running: store::game_running(),
             loader: LoaderKind::Vanilla,
             loaders: Vec::new(),
             revision: 0,
@@ -151,6 +156,7 @@ impl Session {
             list: None,
             mods: Vec::new(),
             report: Report::default(),
+            game_running: store::game_running(),
             loader: LoaderKind::Vanilla,
             loaders: Vec::new(),
             revision: 0,
@@ -204,11 +210,8 @@ impl Session {
         let Some(profile) = self.active_profile().cloned() else {
             return Ok(());
         };
-        let Some(target) = self.target.as_ref() else {
+        if self.target.is_none() {
             return Err(AppError::NoTarget);
-        };
-        if !matches!(&target.kind, TargetKind::NewGame) {
-            return Ok(());
         }
         self.loader = profile.loader;
         if self.list.as_ref().is_some_and(|list| list.mods == profile.mods) {
@@ -226,13 +229,8 @@ impl Session {
     }
 
     fn read_list(&self, target: &Target) -> Result<ActiveList, AppError> {
-        if is_server(&target.path) {
-            let server = targets::read_server_ini(&target.path)?;
-            Ok(ActiveList { version: 1, mods: server.mods, maps: Vec::new() })
-        } else {
-            let text = read_text(&target.path)?.unwrap_or_else(empty_list_text);
-            Ok(activefile::parse(&text)?)
-        }
+        let text = read_text(&target.path)?.unwrap_or_else(empty_list_text);
+        Ok(activefile::parse(&text)?)
     }
 
     fn load_target(&mut self, index: usize, infer: bool) -> Result<(), AppError> {
@@ -358,19 +356,8 @@ impl Session {
             .collect();
         let removed = if ids.is_empty() { 0 } else { self.disable_mods(&ids)? };
         if self.loader == needed {
-            self.loader = LoaderKind::Vanilla;
-            let active = self.active_profile.clone();
-            if let Some(profile) = active
-                .as_ref()
-                .and_then(|id| self.profiles.iter_mut().find(|profile| &profile.id == id))
-            {
-                profile.loader = LoaderKind::Vanilla;
-                if let Some(list) = self.list.as_ref() {
-                    profile.mods.clone_from(&list.mods);
-                }
-            }
-            self.persist_profiles()?;
-            self.reload()?;
+            self.set_loader(LoaderKind::Vanilla)?;
+            self.sync_active_profile()?;
         }
         Ok(removed)
     }
@@ -386,27 +373,34 @@ impl Session {
             .collect();
         let mut mods = self.list.as_ref().ok_or(AppError::NoTarget)?.mods.clone();
         let mut added = 0;
-        for item in &self.mods {
-            let Some(position) = mods.iter().position(|id| id == &item.id) else {
-                continue;
-            };
-            for requirement in &item.requires {
-                if loaders::is_loader_requirement(requirement) {
+        loop {
+            let mut changed = false;
+            for item in &self.mods {
+                if !mods.iter().any(|id| id == &item.id) {
                     continue;
                 }
-                let resolved = if installed.contains(requirement.as_str()) {
-                    requirement.as_str()
-                } else if let Some(id) = by_workshop.get(requirement) {
-                    *id
-                } else {
-                    continue;
-                };
-                if mods.iter().any(|id| id == resolved) {
-                    continue;
+                for requirement in &item.requires {
+                    if loaders::is_loader_requirement(requirement) {
+                        continue;
+                    }
+                    let resolved = if installed.contains(requirement.as_str()) {
+                        requirement.as_str()
+                    } else if let Some(id) = by_workshop.get(requirement) {
+                        *id
+                    } else {
+                        continue;
+                    };
+                    if mods.iter().any(|id| id == resolved) {
+                        continue;
+                    }
+                    let position = mods.iter().position(|id| id == &item.id).unwrap_or(mods.len());
+                    mods.insert(position, resolved.to_owned());
+                    added += 1;
+                    changed = true;
                 }
-                let position = mods.iter().position(|id| id == &item.id).unwrap_or(position);
-                mods.insert(position, resolved.to_owned());
-                added += 1;
+            }
+            if !changed {
+                break;
             }
         }
         if added > 0 {
@@ -501,17 +495,11 @@ impl Session {
         Ok(id)
     }
 
-    pub fn apply_shared_profile(
-        &mut self,
-        id: &str,
-        mods: Vec<String>,
-        workshop_ids: Vec<String>,
-    ) -> Result<(), AppError> {
+    pub fn apply_shared_profile(&mut self, id: &str, mods: Vec<String>) -> Result<(), AppError> {
         let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) else {
             return Err(AppError::NoTarget);
         };
         profile.mods = mods;
-        profile.workshop_ids = workshop_ids;
         self.persist_profiles()
     }
 
@@ -563,17 +551,35 @@ impl Session {
         self.persist_profiles()
     }
 
+    pub fn set_loader(&mut self, loader: LoaderKind) -> Result<(), AppError> {
+        let previous = self.loader;
+        self.loader = loader;
+        let Some(id) = self.active_profile.clone() else {
+            return Ok(());
+        };
+        if let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) {
+            profile.loader = loader;
+        }
+        if self.target.is_some()
+            && let Err(error) = self.reload()
+        {
+            self.loader = previous;
+            if let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) {
+                profile.loader = previous;
+            }
+            return Err(error);
+        }
+        self.persist_profiles()
+    }
+
     pub fn set_profile_loader(&mut self, id: &str, loader: LoaderKind) -> Result<(), AppError> {
         let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) else {
             return Err(AppError::NoTarget);
         };
-        let active = self.active_profile.as_deref() == Some(id);
         profile.loader = loader;
+        let active = self.active_profile.as_deref() == Some(id);
         if active {
-            self.loader = loader;
-        }
-        if active && self.target.is_some() {
-            self.reload()?;
+            return self.set_loader(loader);
         }
         self.persist_profiles()
     }
@@ -585,17 +591,17 @@ impl Session {
             Vec::new()
         };
         let id = crate::profiles::new_id();
-        let workshop_ids = self.workshop_ids_for(&mods);
         self.profiles.push(crate::profiles::ModProfile {
             id: id.clone(),
             name: name.to_owned(),
             loader: self.loader,
             mods,
-            workshop_ids,
             last_used: Some(now_millis()),
             description: None,
         });
-        self.active_profile = Some(id);
+        if copy_current {
+            self.active_profile = Some(id);
+        }
         self.persist_profiles()
     }
 
@@ -663,18 +669,11 @@ impl Session {
         let Some(mods) = self.list.as_ref().map(|list| list.mods.clone()) else {
             return Ok(());
         };
-        let previous = self
-            .profiles
-            .iter()
-            .find(|profile| profile.id == id)
-            .map_or_else(Vec::new, |profile| profile.workshop_ids.clone());
-        let workshop_ids = self.synced_workshop_ids(&mods, &previous);
         let changed =
             if let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == id) {
-                let changed = profile.mods != mods || profile.workshop_ids != workshop_ids;
+                let changed = profile.mods != mods;
                 if changed {
                     profile.mods = mods;
-                    profile.workshop_ids = workshop_ids;
                 }
                 changed
             } else {
@@ -686,54 +685,18 @@ impl Session {
         Ok(())
     }
 
-    fn synced_workshop_ids(&self, mods: &[String], previous: &[String]) -> Vec<String> {
-        let mut ids = self.workshop_ids_for(mods);
-        for old in previous {
-            if !ids.contains(old) {
-                ids.push(old.clone());
-            }
-        }
-        ids
-    }
-
-    fn workshop_ids_for(&self, mods: &[String]) -> Vec<String> {
-        let ids: Vec<String> = mods
-            .iter()
-            .filter_map(|id| {
-                self.mods
-                    .iter()
-                    .find(|item| &item.id == id)
-                    .and_then(|item| item.workshop_id)
-                    .map(|workshop| workshop.to_string())
-            })
-            .collect();
-        let mut seen = HashSet::new();
-        ids.into_iter().filter(|id| seen.insert(id.clone())).collect()
-    }
-
     fn forget_active_profile_mod(&mut self, id: &str) -> Result<(), AppError> {
         let Some(active) = self.active_profile.clone() else {
             return Ok(());
         };
-        let mut remaining = None;
         let changed =
             if let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == active) {
                 let before = profile.mods.len();
                 profile.mods.retain(|entry| entry != id);
-                let changed = before != profile.mods.len();
-                if changed {
-                    remaining = Some((profile.mods.clone(), profile.workshop_ids.clone()));
-                }
-                changed
+                before != profile.mods.len()
             } else {
                 false
             };
-        if let Some((mods, previous)) = remaining {
-            let workshop_ids = self.synced_workshop_ids(&mods, &previous);
-            if let Some(profile) = self.profiles.iter_mut().find(|profile| profile.id == active) {
-                profile.workshop_ids = workshop_ids;
-            }
-        }
         if changed {
             self.persist_profiles()?;
         }
@@ -757,22 +720,10 @@ impl Session {
     fn write_enabled(&mut self, mods: Vec<String>) -> Result<(), AppError> {
         let target = self.target.as_ref().ok_or(AppError::NoTarget)?;
         let path = target.path.clone();
-        let new_game = matches!(&target.kind, TargetKind::NewGame);
         let previous = std::fs::read(&path).ok();
-        let written = if is_server(&path) {
-            let original = read_text(&path)?.unwrap_or_default();
-            let mut server = targets::read_server_ini(&path)?;
-            server.mods = mods;
-            targets::write_server_mods(&original, &server)
-        } else {
-            let original = read_text(&path)?.unwrap_or_else(empty_list_text);
-            activefile::replace_mods(&original, &mods)?
-        };
-        if new_game {
-            store::keep_recovery(&path)
-                .map_err(|source| AppError::Io { path: path.clone(), source })?;
-        }
-        store::write_guarded(&path, written.as_bytes(), store::game_running())?;
+        let original = read_text(&path)?.unwrap_or_else(empty_list_text);
+        let written = activefile::replace_mods(&original, &mods)?;
+        store::write_guarded(&path, written.as_bytes(), self.game_running)?;
         if let Err(error) = self.reload_list() {
             restore_native(&path, previous.as_deref());
             return Err(error);

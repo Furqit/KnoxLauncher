@@ -26,6 +26,9 @@ pub(super) const BADGE_UPDATE_FG: u32 = 0xffddb8;
 pub(super) const BADGE_INSTALLED_BG: u32 = 0x0d2a1a;
 pub(super) const BADGE_INSTALLED_FG: u32 = 0x6bff8f;
 pub(super) const ANIMATE: bool = true;
+pub(super) const PAGE_GRID_WIDTH: f32 = 1680.;
+pub(super) const PAGE_FORM_WIDTH: f32 = 960.;
+pub(super) const PAGE_SETTINGS_WIDTH: f32 = 780.;
 pub(super) const CATEGORY_FILTERS: [(&str, &str); 10] = [
     ("Map", "Map"),
     ("Vehicle", "Vehicles"),
@@ -72,6 +75,7 @@ impl Interactive for Stateful<Div> {
 pub fn init_kit(cx: &mut gpui_kit::App) {
     gpui_kit::init(cx);
     load_fonts(cx);
+    let _ = super::helpers::logo_path();
     use gpui_kit::component::Theme;
     Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
@@ -123,7 +127,7 @@ fn load_fonts(cx: &gpui_kit::App) {
 }
 
 pub(super) fn grid_columns(window: &Window) -> u16 {
-    let available = (window.viewport_size().width.as_f32() - 268.).clamp(0., 1360.);
+    let available = (window.viewport_size().width.as_f32() - 270.).clamp(0., 1360.);
     if available >= 1240. {
         5
     } else if available >= 760. {
@@ -133,35 +137,6 @@ pub(super) fn grid_columns(window: &Window) -> u16 {
     } else {
         1
     }
-}
-
-pub(super) fn hover_factor(
-    id: &str,
-    hovered: bool,
-    window: &mut Window,
-    cx: &mut gpui_kit::App,
-) -> f32 {
-    use gpui_kit::base::motion::{Transition, transition};
-    transition(
-        format!("hover-{id}"),
-        if hovered { 1.0 } else { 0.0 },
-        Transition::new(Duration::from_millis(90)).ease(cubic_bezier(0.2, 0.0, 0.0, 1.0)),
-        window,
-        cx,
-    )
-}
-
-pub(super) fn hover_color(
-    id: &str,
-    hovered: bool,
-    base: u32,
-    target: u32,
-    window: &mut Window,
-    cx: &mut gpui_kit::App,
-) -> gpui_kit::Hsla {
-    use gpui_kit::base::animation::Lerp as _;
-    let factor = hover_factor(id, hovered, window, cx);
-    gpui_kit::Hsla::from(rgb(base)).lerp(&gpui_kit::Hsla::from(rgb(target)), factor)
 }
 
 pub(super) fn sans<T: Styled>(el: T, size: f32) -> T {

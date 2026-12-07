@@ -86,36 +86,32 @@ impl KnoxApp {
                     self.message("That setting is no longer available", cx);
                     return;
                 };
-                let refreshed = self.session.install.as_ref().and_then(|install| {
-                    crate::config::ModSettings::load(&crate::config::mods_path(&install.cache_dir))
-                        .ok()
-                });
-                let Some(settings) = refreshed else {
-                    self.fail("Could not reload ModOptions.ini", &"the file could not be read", cx);
+                let Some(settings) = self.config_mods.as_mut() else {
+                    self.message("ModOptions.ini is not loaded", cx);
                     return;
                 };
-                self.config_mods = Some(settings);
-                self.config_mods.as_mut().and_then(|settings| {
-                    let index = settings
-                        .options
-                        .iter()
-                        .position(|option| option.mod_id == mod_id && option.key == key)?;
-                    Some(settings.set(index, value).and_then(|()| settings.save()))
-                })
+                let Some(index) = settings
+                    .options
+                    .iter()
+                    .position(|option| option.mod_id == mod_id && option.key == key)
+                else {
+                    self.message("That setting is no longer available", cx);
+                    return;
+                };
+                settings.set(index, value)
             }
             ConfigTarget::LaunchArgs => {
                 self.session.settings.launch_args =
                     if value.trim().is_empty() { None } else { Some(value.to_owned()) };
-                Some(self.session.settings.save())
+                Ok(())
             }
         };
         match result {
-            Some(Ok(())) => {
+            Ok(()) => {
                 self.config_edit = None;
-                self.message("Setting saved", cx);
+                self.message("Setting updated; save changes to write it", cx);
             }
-            Some(Err(error)) => self.fail("Could not save the setting", &error, cx),
-            None => self.message("That setting is no longer available", cx),
+            Err(error) => self.fail("Could not update the setting", &error, cx),
         }
     }
 
@@ -247,16 +243,23 @@ impl KnoxApp {
                                 .text_color(rgb(INK))
                                 .hover(hover_dim)
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    let game_running = this.session.game_running;
                                     if let Err(error) = this.session.settings.save() {
                                         this.fail("Could not save settings", &error, cx);
                                         return;
                                     }
-                                    let Some(game) = this.config_game.as_ref() else {
-                                        this.message("options.ini not found; nothing to save", cx);
-                                        return;
-                                    };
-                                    if let Err(error) = game.save() {
+                                    if let Some(game) = this.config_game.as_ref()
+                                        && let Err(error) =
+                                            game.save_with_game_running(game_running)
+                                    {
                                         this.fail("Could not save options.ini", &error, cx);
+                                        return;
+                                    }
+                                    if let Some(mods) = this.config_mods.as_ref()
+                                        && let Err(error) =
+                                            mods.save_with_game_running(game_running)
+                                    {
+                                        this.fail("Could not save ModOptions.ini", &error, cx);
                                         return;
                                     }
                                     this.message("Config saved", cx);
@@ -278,9 +281,25 @@ impl KnoxApp {
             panel.child(div().id("config-body").flex_1().min_h_0().overflow_y_scroll().child(body));
 
         if narrow {
-            div().w_full().flex().flex_col().gap_4().child(rail).child(panel)
+            div()
+                .w_full()
+                .max_w(px(PAGE_FORM_WIDTH))
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(rail)
+                .child(panel)
         } else {
-            div().w_full().flex().items_start().gap_6().child(rail).child(panel)
+            div()
+                .w_full()
+                .max_w(px(PAGE_FORM_WIDTH))
+                .mx_auto()
+                .flex()
+                .items_start()
+                .gap_6()
+                .child(rail)
+                .child(panel)
         }
     }
 

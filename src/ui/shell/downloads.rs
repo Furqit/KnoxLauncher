@@ -71,7 +71,7 @@ impl KnoxApp {
             let total = profile.share.workshop_ids.len();
             let mut done = 0;
             for id in &profile.share.workshop_ids {
-                if self.session.mods.iter().any(|item| item.workshop_matches(id)) {
+                if self.workshop_installed(id) {
                     done += 1;
                 }
             }
@@ -102,11 +102,10 @@ impl KnoxApp {
                                             .text_color(rgb(TEXT))
                                             .child(format!("Importing {}", profile.name)),
                                     )
-                                    .child(
-                                        mono(div(), 9.)
-                                            .text_color(rgb(MUTED))
-                                            .child(format!("{done} / {total} Workshop items")),
-                                    ),
+                                    .child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!(
+                                        "{done} / {}",
+                                        counted(total, "Workshop item", "Workshop items")
+                                    ))),
                             )
                             .child(if waiting {
                                 spinner("profile-download-spinner", 16., ACCENT)
@@ -229,6 +228,12 @@ impl KnoxApp {
                                             div()
                                                 .id("downloads-pause")
                                                 .tag(|| "downloads-pause".to_string())
+                                                .role(gpui_kit::Role::Button)
+                                                .aria_label(if paused_ui {
+                                                    "Resume download"
+                                                } else {
+                                                    "Pause download"
+                                                })
                                                 .interactive()
                                                 .w(px(24.))
                                                 .h(px(24.))
@@ -259,6 +264,8 @@ impl KnoxApp {
                                         div()
                                             .id("downloads-cancel")
                                             .tag(|| "downloads-cancel".to_string())
+                                            .role(gpui_kit::Role::Button)
+                                            .aria_label("Cancel download")
                                             .interactive()
                                             .w(px(24.))
                                             .h(px(24.))
@@ -365,6 +372,8 @@ impl KnoxApp {
                         div()
                             .id(("downloads-drop".into(), id.clone()))
                             .tag(move || format!("downloads-drop:{id}"))
+                            .role(gpui_kit::Role::Button)
+                            .aria_label("Remove from queue")
                             .interactive()
                             .w(px(24.))
                             .h(px(24.))

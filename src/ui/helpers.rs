@@ -16,8 +16,7 @@ pub(super) fn open_link(url: &str) {
     if dialogs_disabled() {
         return;
     }
-    let spec = crate::platform::open_url(crate::platform::current(), url);
-    let _ = spec.spawn();
+    crate::platform::open_url_now(url);
 }
 
 pub(super) fn has_folder_picker() -> bool {
@@ -86,6 +85,30 @@ pub(super) fn relative_time(stamp: Option<u64>) -> String {
     }
 }
 
+pub(super) fn counted(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+pub(super) fn plural(count: u64) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+pub(super) fn checked_ago(stamp: u64) -> String {
+    if stamp == 0 {
+        return "Not checked yet".to_owned();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let seconds = now.saturating_sub(stamp);
+    match seconds {
+        0..=59 => "Checked just now".to_owned(),
+        60..=3599 => format!("Checked {}m ago", seconds / 60),
+        3600..=86_399 => format!("Checked {}h ago", seconds / 3600),
+        _ => format!("Checked {}d ago", seconds / 86_400),
+    }
+}
+
 pub(super) fn compact(value: u64) -> String {
     if value >= 1_000_000 {
         format!("{:.1}m", value as f64 / 1_000_000.0)
@@ -111,13 +134,12 @@ pub(super) fn this_installed(
     path: &std::path::Path,
     workshop_id: &str,
 ) -> Vec<String> {
-    let wanted = workshop_id.parse::<u64>().ok();
     let ids: Vec<String> = this
         .session
         .mods
         .iter()
         .filter(|item| {
-            wanted.is_some() && item.workshop_id == wanted
+            this.mod_workshop_id(item).is_some_and(|workshop| workshop.to_string() == workshop_id)
                 || item.dir == path
                 || item.dir.starts_with(path)
         })

@@ -263,45 +263,26 @@ impl KnoxApp {
                             .child(input),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_6()
-                            .py_3()
-                            .bg(rgb(SIDEBAR))
-                            .border_t_1()
-                            .border_color(rgb(RULE))
+                        dialog_footer()
                             .child(self.text_button("Cancel", "config-cancel", cx, |this, cx| {
                                 this.config_edit = None;
                                 this.config_value_input = None;
                                 cx.notify();
                             }))
-                            .child(
-                                sans(div(), 11.)
-                                    .id("config-save")
-                                    .tag(|| "config-save".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(BLUE))
-                                    .text_color(rgb(INK))
-                                    .hover(hover_dim)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let target =
-                                            this.config_edit.as_ref().map(|edit| edit.target);
-                                        let value = this
-                                            .config_value_input
-                                            .as_ref()
-                                            .map(|input| input.read(cx).value().to_string());
-                                        if let (Some(target), Some(value)) = (target, value) {
-                                            this.set_config_value(target, &value, cx);
-                                        }
-                                    }))
-                                    .child("Save"),
-                            ),
+                            .child(primary_button(
+                                "config-save",
+                                "Save",
+                                cx.listener(|this, _, _, cx| {
+                                    let target = this.config_edit.as_ref().map(|edit| edit.target);
+                                    let value = this
+                                        .config_value_input
+                                        .as_ref()
+                                        .map(|input| input.read(cx).value().to_string());
+                                    if let (Some(target), Some(value)) = (target, value) {
+                                        this.set_config_value(target, &value, cx);
+                                    }
+                                }),
+                            )),
                     )
             },
         )

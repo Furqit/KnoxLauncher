@@ -1,7 +1,11 @@
 use super::super::*;
 
 impl KnoxApp {
-    pub(in crate::ui) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn render_sidebar(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let installed = self.session.mods.len();
         let active = self.session.active_profile().map(|profile| profile.name.clone());
         let loader = loader_label(self.session.loader);
@@ -15,25 +19,7 @@ impl KnoxApp {
             .border_r_1()
             .border_color(rgb(RULE));
 
-        let mut brand = div().flex().items_center().gap_2().px_3().pt_3().pb_4();
-        if let Some(logo) = logo_path() {
-            brand = brand.child(
-                img(logo).w(px(32.)).h(px(28.)).flex_shrink_0().object_fit(ObjectFit::Contain),
-            );
-        } else {
-            brand = brand.child(
-                div()
-                    .size(px(28.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .bg(rgb(BLUE_DIM))
-                    .text_color(rgb(INK))
-                    .child(icon(div(), 18.).child("shield")),
-            );
-        }
+        let brand = div().flex().items_center().gap_2().px_3().pt_3().pb_4().child(brand_mark());
         sidebar = sidebar.child(
             brand
                 .child(
@@ -308,24 +294,6 @@ impl KnoxApp {
         for screen in Screen::ALL {
             let is_active = self.screen == screen;
             let key = format!("nav-{}", screen.label());
-            let is_hovered = self.hovered.contains(&key);
-            let bg = hover_color(
-                &key,
-                is_hovered,
-                if is_active { BLUE_DIM } else { SIDEBAR },
-                HOVER,
-                window,
-                cx,
-            );
-            let text = hover_color(
-                &key,
-                is_hovered,
-                if is_active { INK } else { MUTED },
-                TEXT,
-                window,
-                cx,
-            );
-            let hover_key = key.clone();
             let mut item = div()
                 .id(screen.label())
                 .tag(|| format!("nav:{}", screen.label()))
@@ -339,16 +307,10 @@ impl KnoxApp {
                 .px_3()
                 .py_2()
                 .rounded(px(6.))
-                .bg(bg)
-                .text_color(text)
-                .on_hover(cx.listener(move |this, hovered, _, cx| {
-                    if *hovered {
-                        this.hovered.insert(hover_key.clone());
-                    } else {
-                        this.hovered.remove(&hover_key);
-                    }
-                    cx.notify();
-                }))
+                .group(key.clone())
+                .bg(rgb(if is_active { BLUE_DIM } else { SIDEBAR }))
+                .text_color(rgb(if is_active { INK } else { MUTED }))
+                .group_hover(key, |el| el.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(screen, cx)))
                 .child(icon(div(), 18.).child(screen.icon()))
                 .child(sans(div(), 13.).child(screen.label()));
@@ -390,23 +352,7 @@ impl KnoxApp {
                         .rounded(px(6.))
                         .bg(rgb(if self.game_running { RUST_DIM } else { BLUE }))
                         .text_color(rgb(INK))
-                        .opacity(
-                            1.0 - 0.08
-                                * hover_factor(
-                                    "nav-play",
-                                    self.hovered.contains("nav-play"),
-                                    window,
-                                    cx,
-                                ),
-                        )
-                        .on_hover(cx.listener(|this, hovered, _, cx| {
-                            if *hovered {
-                                this.hovered.insert("nav-play".to_owned());
-                            } else {
-                                this.hovered.remove("nav-play");
-                            }
-                            cx.notify();
-                        }))
+                        .hover(|el| el.opacity(0.92))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if this.game_running {
                                 this.stop_game(cx);
@@ -445,30 +391,9 @@ impl KnoxApp {
                         } else {
                             RULE
                         }))
-                        .bg(hover_color(
-                            "nav-settings",
-                            self.hovered.contains("nav-settings"),
-                            if self.screen == Screen::Settings { BLUE_DIM } else { SIDEBAR },
-                            HOVER,
-                            window,
-                            cx,
-                        ))
-                        .text_color(hover_color(
-                            "nav-settings",
-                            self.hovered.contains("nav-settings"),
-                            if self.screen == Screen::Settings { INK } else { MUTED },
-                            TEXT,
-                            window,
-                            cx,
-                        ))
-                        .on_hover(cx.listener(|this, hovered, _, cx| {
-                            if *hovered {
-                                this.hovered.insert("nav-settings".to_owned());
-                            } else {
-                                this.hovered.remove("nav-settings");
-                            }
-                            cx.notify();
-                        }))
+                        .bg(rgb(if self.screen == Screen::Settings { BLUE_DIM } else { SIDEBAR }))
+                        .text_color(rgb(if self.screen == Screen::Settings { INK } else { MUTED }))
+                        .hover(|el| el.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                         .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
                         .child(icon(div(), 18.).child("settings"))
                         .child(sans(div(), 13.).child("Settings")),

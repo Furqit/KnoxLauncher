@@ -27,26 +27,12 @@ pub struct SharedProfile {
 
 impl SharedProfile {
     #[must_use]
-    pub fn from_profile(profile: ModProfile) -> Self {
-        Self {
-            name: profile.name,
-            loader: profile.loader,
-            workshop_ids: profile.workshop_ids,
-            mods: profile.mods,
-            order: None,
-            counts: Vec::new(),
-            hashes: Vec::new(),
-        }
-    }
-
-    #[must_use]
     pub fn to_profile(&self) -> ModProfile {
         ModProfile {
             id: String::new(),
             name: self.name.clone(),
             loader: self.loader,
             mods: self.mods.clone(),
-            workshop_ids: self.workshop_ids.clone(),
             last_used: None,
             description: None,
         }
@@ -132,7 +118,7 @@ fn item_hash(ids: &[&str]) -> u32 {
 }
 
 fn build(profile: &ModProfile, installed: &[InstalledMod]) -> io::Result<Built> {
-    let mut workshop_ids = profile.workshop_ids.clone();
+    let mut workshop_ids = Vec::new();
     for id in &profile.mods {
         if let Some(item) = installed.iter().find(|item| &item.id == id)
             && let Some(workshop) = item.workshop_id
@@ -202,8 +188,16 @@ pub fn decode(text: &str) -> io::Result<SharedProfile> {
     let packed = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&compact)
         .map_err(io::Error::other)?;
-    if !packed.starts_with(MAGIC) || packed.get(4) != Some(&VERSION) {
+    if !packed.starts_with(MAGIC) {
         return Err(invalid("that is not a Knox profile code"));
+    }
+    let version = packed.get(4).copied().unwrap_or(0);
+    if version != VERSION {
+        return Err(invalid(if version > VERSION {
+            "that share code was made by a newer Knox"
+        } else {
+            "that is not a Knox profile code"
+        }));
     }
     decode_payload(&packed[5..])
 }

@@ -21,12 +21,6 @@ impl KnoxApp {
                 Some(cx.new(|cx| InputState::new(window, cx).default_value(cache_value)));
         }
         let install = self.session.install.as_ref();
-        let cache =
-            install.map_or_else(String::new, |install| install.cache_dir.display().to_string());
-        let game_dir = install.map_or_else(
-            || "Not installed".to_owned(),
-            |install| install.game_dir.display().to_string(),
-        );
         let steamcmd_path = self.steamcmd_path.clone();
         let steamcmd_ready = steamcmd_path.is_some();
 
@@ -36,9 +30,9 @@ impl KnoxApp {
             .gap_3()
             .child(settings_heading(
                 "Game & cache folders",
-                Some(("Paths verified".to_owned(), install.is_some())),
+                Some(("Ready".to_owned(), install.is_some())),
             ))
-            .child(self.render_folder_rows(&game_dir, &cache, cx));
+            .child(self.render_folder_rows(cx));
 
         let launcher_section = div()
             .flex()
@@ -97,6 +91,101 @@ impl KnoxApp {
                     ),
             );
 
+        let update_badge =
+            if self.loader_updates_loading || matches!(self.update, UpdateUi::Checking) {
+                "Checking".to_owned()
+            } else if matches!(
+                self.update,
+                UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
+            ) || self.loader_update_count() > 0
+            {
+                "Update available".to_owned()
+            } else if matches!(self.update, UpdateUi::Failed { .. }) {
+                "Check failed".to_owned()
+            } else {
+                "Automatic".to_owned()
+            };
+
+        let updates_section = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(settings_heading("Updates", Some((update_badge, false))))
+            .child(
+                div()
+                    .w_full()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(rgb(RULE))
+                    .child(settings_row(
+                        "Knox Launcher",
+                        &format!("v{} - {}", env!("CARGO_PKG_VERSION"), self.update_status()),
+                        mono(div(), 11.)
+                            .text_color(rgb(MUTED))
+                            .child(self.update_last_checked())
+                            .into_any_element(),
+                    ))
+                    .child(
+                        div().border_t_1().border_color(rgb(RULE)).child(settings_row(
+                            "Loader updates",
+                            &self.loader_update_status(),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .gap_1()
+                                .child(
+                                    Switch::new(("settings-switch".into(), "loaders".to_owned()))
+                                        .checked(self.session.settings.keep_loaders_updated)
+                                        .label("Keep loader files updated")
+                                        .color(rgb(BLUE))
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.session.settings.keep_loaders_updated = *checked;
+                                            if let Err(error) = this.session.settings.save() {
+                                                this.fail("Could not save settings", &error, cx);
+                                                return;
+                                            }
+                                            if *checked {
+                                                this.check_loader_updates(true, true, cx);
+                                            } else {
+                                                this.message(
+                                                    "Loader files will only update when checked manually",
+                                                    cx,
+                                                );
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    mono(div(), 10.)
+                                        .text_color(rgb(MUTED))
+                                        .child(self.loader_updates_last_checked()),
+                                )
+                                .into_any_element(),
+                        )),
+                    )
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(rgb(RULE))
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(
+                                sans(div(), 11.)
+                                    .text_color(rgb(MUTED))
+                                    .child("Checks on launch and once a day"),
+                            )
+                            .child(self.text_button(
+                                "Check now",
+                                "check-updates",
+                                cx,
+                                |this, cx| this.check_updates(cx),
+                            )),
+                    ),
+            );
+
         let steamcmd_section = div()
             .flex()
             .flex_col()
@@ -104,7 +193,7 @@ impl KnoxApp {
             .child(settings_heading(
                 "SteamCMD",
                 Some((
-                    if steamcmd_ready { "Ready" } else { "Not installed" }.to_owned(),
+                    if steamcmd_ready { "Ready" } else { "Not found" }.to_owned(),
                     steamcmd_ready,
                 )),
             ))
@@ -140,12 +229,12 @@ impl KnoxApp {
                                     .border_1()
                                     .border_color(rgb(RULE))
                                     .child(
-                                        mono(div().truncate(), 13.)
-                                            .text_color(rgb(TEXT))
-                                            .child(steamcmd_path.as_ref().map_or_else(
-                                                || "Not installed".to_owned(),
+                                        mono(div().truncate(), 13.).text_color(rgb(TEXT)).child(
+                                            steamcmd_path.as_ref().map_or_else(
+                                                || "Not found".to_owned(),
                                                 |path| path.display().to_string(),
-                                            )),
+                                            ),
+                                        ),
                                     ),
                             )
                             .when(steamcmd_ready, |el| {
@@ -189,150 +278,7 @@ impl KnoxApp {
                                         .hover(hover_dim)
                                         .when(self.steamcmd_installing, |el| el.opacity(0.6))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            if this.steamcmd_installing {
-                                                return;
-                                            }
-                                            this.steamcmd_installing = true;
-                                            this.steamcmd_progress = 0.0;
-                                            this.steamcmd_stage =
-                                                "Downloading SteamCMD".to_owned();
-                                            this.downloads_open = true;
-                                            cx.notify();
-
-                                            let progress = Arc::new(Mutex::new(
-                                                steamcmd::InstallProgress {
-                                                    stage: steamcmd::InstallStage::Download,
-                                                    done: 0,
-                                                    total: 0,
-                                                },
-                                            ));
-                                            let finished = Arc::new(AtomicBool::new(false));
-                                            let slot: Arc<
-                                                Mutex<Option<Result<PathBuf, String>>>,
-                                            > = Arc::new(Mutex::new(None));
-                                            let worker_progress = progress.clone();
-                                            let worker_finished = finished.clone();
-                                            let worker_slot = slot.clone();
-                                            cx.spawn(async move |this, cx| {
-                                                cx.background_executor()
-                                                    .spawn(async move {
-                                                        let mut report = |state| {
-                                                            if let Ok(mut current) =
-                                                                worker_progress.lock()
-                                                            {
-                                                                *current = state;
-                                                            }
-                                                        };
-                                                        let result =
-                                                            steamcmd::install_with_progress(
-                                                                &mut report,
-                                                            )
-                                                            .map_err(|error| {
-                                                                error.to_string()
-                                                            });
-                                                        if let Ok(mut slot) = worker_slot.lock()
-                                                        {
-                                                            *slot = Some(result);
-                                                        }
-                                                        worker_finished
-                                                            .store(true, Ordering::SeqCst);
-                                                    })
-                                                    .detach();
-
-                                                loop {
-                                                    let Ok(state) =
-                                                        progress.lock().map(|state| *state)
-                                                    else {
-                                                        continue;
-                                                    };
-                                                    let is_finished =
-                                                        finished.load(Ordering::SeqCst);
-                                                    let _ = this.update(cx, |this, cx| {
-                                                        let before = (
-                                                            this.steamcmd_progress,
-                                                            this.steamcmd_stage.clone(),
-                                                            this.steamcmd_installing,
-                                                        );
-                                                        this.steamcmd_progress =
-                                                            state.fraction();
-                                                        this.steamcmd_stage =
-                                                            state.label().to_owned();
-                                                        if is_finished {
-                                                            this.steamcmd_installing = false;
-                                                            let outcome = slot
-                                                                .lock()
-                                                                .ok()
-                                                                .and_then(|mut slot| {
-                                                                    slot.take()
-                                                                });
-                                                            let ok = match outcome {
-                                                                Some(Ok(path)) => {
-                                                                    this.session
-                                                                        .settings
-                                                                        .steamcmd =
-                                                                        Some(path);
-                                                                    this.refresh_detection();
-                                                                    if let Err(error) = this
-                                                                        .session
-                                                                        .settings
-                                                                        .save()
-                                                                    {
-                                                                        this.show_toast(
-                                                                            ToastKind::Error,
-                                                                            format!(
-                                                                                "SteamCMD installed, could not save: {error}"
-                                                                            ),
-                                                                            cx,
-                                                                        );
-                                                                    } else {
-                                                                        this.message(
-                                                                            "SteamCMD installed",
-                                                                            cx,
-                                                                        );
-                                                                    }
-                                                                    true
-                                                                }
-                                                                Some(Err(error)) => {
-                                                                    this.show_toast(
-                                                                        ToastKind::Error,
-                                                                        format!(
-                                                                            "SteamCMD install failed: {error}"
-                                                                        ),
-                                                                        cx,
-                                                                    );
-                                                                    false
-                                                                }
-                                                                None => false,
-                                                            };
-                                                            this.steamcmd_progress =
-                                                                if ok { 1.0 } else { 0.0 };
-                                                            this.download_done.push((
-                                                                "steamcmd".to_owned(),
-                                                                "SteamCMD".to_owned(),
-                                                                ok,
-                                                            ));
-                                                            if this.download_done.len() > 5 {
-                                                                this.download_done.remove(0);
-                                                            }
-                                                        }
-                                                        let after = (
-                                                            this.steamcmd_progress,
-                                                            this.steamcmd_stage.clone(),
-                                                            this.steamcmd_installing,
-                                                        );
-                                                        if before != after || is_finished {
-                                                            cx.notify();
-                                                        }
-                                                    });
-                                                    if is_finished {
-                                                        break;
-                                                    }
-                                                    cx.background_executor()
-                                                        .timer(Duration::from_millis(100))
-                                                        .await;
-                                                }
-                                            })
-                                            .detach();
+                                            this.start_steamcmd_install(true, cx);
                                         }))
                                         .child(if self.steamcmd_installing {
                                             "Installing..."
@@ -342,21 +288,22 @@ impl KnoxApp {
                                 )
                             }),
                     )
-                    .child(
-                        sans(div(), 12.)
-                            .text_color(rgb(MUTED))
-                            .child("Used to sideload Workshop mods locally without Steam subscriptions."),
-                    ),
+                    .child(sans(div(), 12.).text_color(rgb(MUTED)).child(
+                        "Used to sideload Workshop mods locally without Steam subscriptions.",
+                    )),
             );
 
         let detected = &self.detected_loaders;
         let has = |kind: LoaderKind| detected.iter().any(|found| found.kind == kind);
-        let zombiebuddy = has(LoaderKind::ZombieBuddy);
-        let leaf = has(LoaderKind::Leaf);
-        let loaders =
-            [("ZombieBuddy", zombiebuddy), ("Leaf", leaf), ("Avrix", has(LoaderKind::Avrix))];
+        let loaders: Vec<(&str, LoaderKind, bool)> = LoaderKind::ALL
+            .into_iter()
+            .filter(|kind| *kind != LoaderKind::Vanilla)
+            .map(|kind| (loader_label(kind), kind, has(kind)))
+            .collect();
         let mut loader_list = div().w_full().border_t_1().border_b_1().border_color(rgb(RULE));
-        for (index, (name, ok)) in loaders.into_iter().enumerate() {
+        for (index, (name, kind, ok)) in loaders.into_iter().enumerate() {
+            let updating =
+                self.loader_updates.iter().any(|update| update.kind == kind && update.available);
             loader_list = loader_list.child(
                 div()
                     .flex()
@@ -382,11 +329,11 @@ impl KnoxApp {
                                     .child(name),
                             ),
                     )
-                    .child(mono(div(), 11.).text_color(rgb(MUTED)).child(if ok {
-                        "Ready"
-                    } else {
-                        "Not found"
-                    })),
+                    .child(
+                        mono(div(), 11.)
+                            .text_color(rgb(if updating { BLUE } else { MUTED }))
+                            .child(self.loader_file_status(kind, ok)),
+                    ),
             );
         }
 
@@ -422,8 +369,8 @@ impl KnoxApp {
                                     let count = this.detected_loaders();
                                     this.message(
                                         format!(
-                                            "Scan complete ({count} loader{} ready)",
-                                            if count == 1 { "" } else { "s" }
+                                            "Scan complete ({} ready)",
+                                            counted(count, "loader", "loaders")
                                         ),
                                         cx,
                                     );
@@ -446,12 +393,13 @@ impl KnoxApp {
         div().w_full().flex().justify_center().child(
             div()
                 .w_full()
-                .max_w(px(780.))
+                .max_w(px(PAGE_SETTINGS_WIDTH))
                 .flex()
                 .flex_col()
                 .gap_8()
                 .child(folders)
                 .child(launcher_section)
+                .child(updates_section)
                 .child(steamcmd_section)
                 .child(loader_section),
         )
@@ -478,7 +426,7 @@ impl KnoxApp {
 
     pub(super) fn loader_summary(&self) -> String {
         let count = self.detected_loaders();
-        format!("{count} loader{} detected", if count == 1 { "" } else { "s" })
+        format!("{} detected", counted(count, "loader", "loaders"))
     }
 
     pub(super) fn folder_row(
@@ -571,33 +519,19 @@ impl KnoxApp {
             )
     }
 
-    pub(super) fn render_folder_rows(
-        &self,
-        game_dir: &str,
-        cache: &str,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn render_folder_rows(&self, cx: &mut Context<Self>) -> Div {
         let overrides = self.session.settings.has_path_overrides();
         let game_input = self.settings_game_input.as_ref().expect("settings game input");
         let cache_input = self.settings_cache_input.as_ref().expect("settings cache input");
+        let game_path = self.session.install.as_ref().map(|install| install.game_dir.clone());
+        let cache_path = self.session.install.as_ref().map(|install| install.cache_dir.clone());
         let mut rows = div().w_full().border_t_1().border_b_1().border_color(rgb(RULE));
-        rows = rows.child(self.folder_row(
-            "Project Zomboid folder",
-            game_input,
-            Some(PathBuf::from(game_dir)),
-            false,
-            cx,
-        ));
+        rows =
+            rows.child(self.folder_row("Project Zomboid folder", game_input, game_path, false, cx));
         rows = rows.child(
-            self.folder_row(
-                "Workshop & sideload cache folder",
-                cache_input,
-                Some(PathBuf::from(cache)),
-                true,
-                cx,
-            )
-            .border_t_1()
-            .border_color(rgb(RULE)),
+            self.folder_row("Workshop & sideload cache folder", cache_input, cache_path, true, cx)
+                .border_t_1()
+                .border_color(rgb(RULE)),
         );
         if overrides {
             rows = rows.child(
@@ -719,7 +653,10 @@ impl KnoxApp {
         self.session = Session::with_env_and_settings(env, settings);
         self.refresh_detection();
         if self.session.install.is_some() {
-            self.message(format!("Found {} install(s)", self.session.installs.len()), cx);
+            self.message(
+                format!("Found {}", counted(self.session.installs.len(), "install", "installs")),
+                cx,
+            );
         } else {
             self.warn("No install found in those folders", cx);
         }

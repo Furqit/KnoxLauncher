@@ -57,25 +57,9 @@ impl KnoxApp {
         );
         let mut badges = div().absolute().top_2().right_2().flex().items_center().gap_1();
         if !item.jars.is_empty() {
-            badges = badges.child(
-                mono(div(), 9.)
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.))
-                    .bg(rgb(BADGE_JAR_BG))
-                    .text_color(rgb(BADGE_JAR_FG))
-                    .child("JAR"),
-            );
+            badges = badges.child(badge("JAR", BADGE_JAR_FG, BADGE_JAR_BG));
         }
-        badges = badges.child(
-            mono(div(), 9.)
-                .px_2()
-                .py_1()
-                .rounded(px(4.))
-                .bg(rgb(BADGE_LOADER_BG))
-                .text_color(rgb(BADGE_LOADER_FG))
-                .child(loader_label(item.loader)),
-        );
+        badges = badges.child(badge(loader_label(item.loader), BADGE_LOADER_FG, BADGE_LOADER_BG));
         cover = cover.child(badges);
         if let Some(subscribers) =
             workshop_id.and_then(|id| self.mod_subscribers.get(&id.to_string()).copied())
@@ -378,8 +362,10 @@ impl KnoxApp {
                                                 move |this, checked: &bool, _, cx| {
                                                     match this.session.toggle(&toggle_id, *checked)
                                                     {
-                                                        Ok(()) => this
-                                                            .message("Updated the active set", cx),
+                                                        Ok(()) => this.message(
+                                                            "Updated the active profile",
+                                                            cx,
+                                                        ),
                                                         Err(error) => {
                                                             this.fail("Toggle failed", &error, cx)
                                                         }

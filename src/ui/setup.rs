@@ -1,23 +1,5 @@
 use super::*;
 
-fn brand_mark() -> Div {
-    if let Some(logo) = logo_path() {
-        return div()
-            .flex_shrink_0()
-            .child(img(logo).w(px(32.)).h(px(28.)).flex_shrink_0().object_fit(ObjectFit::Contain));
-    }
-    div()
-        .size(px(28.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.))
-        .bg(rgb(BLUE_DIM))
-        .text_color(rgb(INK))
-        .child(icon(div(), 18.).child("shield"))
-}
-
 impl KnoxApp {
     pub(super) fn start_setup_detection(&mut self, cx: &mut Context<Self>) {
         self.setup_started = true;
@@ -149,7 +131,7 @@ impl KnoxApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(if self.setup_step == 0 { 600. } else { 780. }))
+                    .max_w(px(PAGE_SETTINGS_WIDTH))
                     .flex()
                     .flex_col()
                     .gap_6()
@@ -300,7 +282,7 @@ impl KnoxApp {
             let workshop_path = install.as_ref().map_or_else(String::new, |install| {
                 crate::install::steamapps_root(&install.game_dir)
                     .map(|steamapps| {
-                        steamapps.join("workshop/content/108600").display().to_string()
+                        crate::steam::workshop_content(&steamapps).display().to_string()
                     })
                     .unwrap_or_default()
             });
@@ -465,141 +447,7 @@ impl KnoxApp {
                                     .on_click(cx.listener(move |this, _, _, cx| match index {
                                         0 | 1 => this.change_game_dir(cx),
                                         4 => this.import_profiles(cx),
-                                        3 => {
-                                            if this.steamcmd_installing {
-                                                return;
-                                            }
-                                            this.steamcmd_installing = true;
-                                            this.steamcmd_progress = 0.0;
-                                            this.steamcmd_stage =
-                                                "Downloading SteamCMD".to_owned();
-                                            cx.notify();
-
-                                            let progress = Arc::new(Mutex::new(
-                                                steamcmd::InstallProgress {
-                                                    stage: steamcmd::InstallStage::Download,
-                                                    done: 0,
-                                                    total: 0,
-                                                },
-                                            ));
-                                            let finished = Arc::new(AtomicBool::new(false));
-                                            let slot: Arc<
-                                                Mutex<Option<Result<PathBuf, String>>>,
-                                            > = Arc::new(Mutex::new(None));
-                                            let worker_progress = progress.clone();
-                                            let worker_finished = finished.clone();
-                                            let worker_slot = slot.clone();
-                                            cx.spawn(async move |this, cx| {
-                                                cx.background_executor()
-                                                    .spawn(async move {
-                                                        let mut report = |state| {
-                                                            if let Ok(mut current) =
-                                                                worker_progress.lock()
-                                                            {
-                                                                *current = state;
-                                                            }
-                                                        };
-                                                        let result =
-                                                            steamcmd::install_with_progress(
-                                                                &mut report,
-                                                            )
-                                                            .map_err(|error| {
-                                                                error.to_string()
-                                                            });
-                                                        if let Ok(mut slot) = worker_slot.lock()
-                                                        {
-                                                            *slot = Some(result);
-                                                        }
-                                                        worker_finished
-                                                            .store(true, Ordering::SeqCst);
-                                                    })
-                                                    .detach();
-
-                                                loop {
-                                                    let Ok(state) =
-                                                        progress.lock().map(|state| *state)
-                                                    else {
-                                                        continue;
-                                                    };
-                                                    let is_finished =
-                                                        finished.load(Ordering::SeqCst);
-                                                    let _ = this.update(cx, |this, cx| {
-                                                        let before = (
-                                                            this.steamcmd_progress,
-                                                            this.steamcmd_stage.clone(),
-                                                            this.steamcmd_installing,
-                                                        );
-                                                        this.steamcmd_progress =
-                                                            state.fraction();
-                                                        this.steamcmd_stage =
-                                                            state.label().to_owned();
-                                                        if is_finished {
-                                                            this.steamcmd_installing = false;
-                                                            let outcome = slot
-                                                                .lock()
-                                                                .ok()
-                                                                .and_then(|mut slot| {
-                                                                    slot.take()
-                                                                });
-                                                            let ok = match outcome {
-                                                                Some(Ok(path)) => {
-                                                                    this.steamcmd_path =
-                                                                        Some(path.clone());
-                                                                    this.session
-                                                                        .settings
-                                                                        .steamcmd =
-                                                                        Some(path);
-                                                                    this.refresh_detection();
-                                                                    if let Err(error) = this
-                                                                        .session
-                                                                        .settings
-                                                                        .save()
-                                                                    {
-                                                                        this.fail(
-                                                                            "SteamCMD installed, could not save",
-                                                                            &error,
-                                                                            cx,
-                                                                        );
-                                                                    } else {
-                                                                        this.message(
-                                                                            "SteamCMD installed",
-                                                                            cx,
-                                                                        );
-                                                                    }
-                                                                    true
-                                                                }
-                                                                Some(Err(error)) => {
-                                                                    this.fail(
-                                                                        "SteamCMD install failed",
-                                                                        &error,
-                                                                        cx,
-                                                                    );
-                                                                    false
-                                                                }
-                                                                None => false,
-                                                            };
-                                                            this.steamcmd_progress =
-                                                                if ok { 1.0 } else { 0.0 };
-                                                        }
-                                                        let after = (
-                                                            this.steamcmd_progress,
-                                                            this.steamcmd_stage.clone(),
-                                                            this.steamcmd_installing,
-                                                        );
-                                                        if before != after || is_finished {
-                                                            cx.notify();
-                                                        }
-                                                    });
-                                                    if is_finished {
-                                                        break;
-                                                    }
-                                                    cx.background_executor()
-                                                        .timer(Duration::from_millis(100))
-                                                        .await;
-                                                }
-                                            })
-                                            .detach();
-                                        }
+                                        3 => this.start_steamcmd_install(false, cx),
                                         _ => {}
                                     }))
                                     .child(action_kind),
@@ -633,8 +481,9 @@ impl KnoxApp {
                                         sans(div(), 12.)
                                             .text_color(rgb(MUTED))
                                             .child(format!(
-                                                "{detected} items detected automatically. Complete the remaining {remaining} item{} below to continue.",
-                                                if remaining == 1 { "" } else { "s" }
+                                                "{} detected automatically. Complete the remaining {} below to continue.",
+                                                counted(detected, "item", "items"),
+                                                counted(remaining, "item", "items")
                                             )),
                                     ),
                             )
@@ -652,8 +501,11 @@ impl KnoxApp {
                                 sans(div(), 12.)
                                     .id("setup-continue")
                                     .tag(|| "setup-continue".to_string())
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label("Continue to Launcher")
                                     .focusable()
                                     .tab_stop(can_continue)
+                                    .focus_visible(|style| style.shadow(vec![focus_ring()]))
                                     .when(can_continue, |el| {
                                         el.cursor_pointer()
                                             .bg(rgb(BLUE))

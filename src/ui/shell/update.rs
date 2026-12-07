@@ -4,24 +4,50 @@ impl KnoxApp {
     pub(in crate::ui) fn start_update_watch(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(8)).await;
+            let mut startup = true;
             loop {
-                if this.update(cx, |this, cx| this.check_update(cx)).is_err() {
+                let force_loaders = !startup;
+                startup = false;
+                if this
+                    .update(cx, |this, cx| {
+                        this.check_update(false, cx);
+                        this.check_loader_updates(force_loaders, false, cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_secs(6 * 60 * 60)).await;
+                cx.background_executor()
+                    .timer(Duration::from_secs(crate::loader_update::CHECK_INTERVAL_SECS))
+                    .await;
             }
         })
         .detach();
     }
 
-    fn check_update(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.check_update(true, cx);
+        self.check_loader_updates(true, true, cx);
+    }
+
+    fn check_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if matches!(self.update, UpdateUi::Checking) {
+            if manual {
+                self.message("An update check is already running", cx);
+            }
+            return;
+        }
         if matches!(
             self.update,
-            UpdateUi::Downloading { .. }
-                | UpdateUi::Ready { .. }
-                | UpdateUi::Restarting
-                | UpdateUi::Failed { .. }
+            UpdateUi::Downloading { .. } | UpdateUi::Ready { .. } | UpdateUi::Restarting
         ) {
+            if manual {
+                if matches!(self.update, UpdateUi::Ready { .. }) {
+                    self.message("An update is ready; restart to install it", cx);
+                } else {
+                    self.message("An update is already in progress", cx);
+                }
+            }
             return;
         }
         let seq = self.update_seq.wrapping_add(1);
@@ -37,6 +63,7 @@ impl KnoxApp {
                 if this.update_seq != seq {
                     return;
                 }
+                this.update_checked_at = crate::loader_update::now_secs();
                 match result {
                     Ok(Some(found)) => {
                         let version = found.manifest.version.clone();
@@ -45,11 +72,17 @@ impl KnoxApp {
                     }
                     Ok(None) => {
                         this.update = UpdateUi::Idle;
+                        if manual {
+                            this.message("Knox Launcher is up to date", cx);
+                        }
                         cx.notify();
                     }
                     Err(error) => {
                         eprintln!("update check failed: {error}");
                         this.update = UpdateUi::Idle;
+                        if manual {
+                            this.warn(format!("Could not check for updates: {error}"), cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -101,6 +134,23 @@ impl KnoxApp {
                 cx.notify();
             }
         }
+    }
+
+    pub(in crate::ui) fn update_status(&self) -> String {
+        match &self.update {
+            UpdateUi::Idle => "Up to date".to_owned(),
+            UpdateUi::Checking => "Checking...".to_owned(),
+            UpdateUi::Downloading { version } => format!("Downloading v{version}"),
+            UpdateUi::Ready { update, .. } => {
+                format!("v{} ready; restart to install", update.manifest.version)
+            }
+            UpdateUi::Failed { message } => format!("Failed: {message}"),
+            UpdateUi::Restarting => "Restarting...".to_owned(),
+        }
+    }
+
+    pub(in crate::ui) fn update_last_checked(&self) -> String {
+        checked_ago(self.update_checked_at)
     }
 
     pub(in crate::ui) fn render_update_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -205,7 +255,7 @@ impl KnoxApp {
                     .child(div().flex_1())
                     .child(self.text_button("Retry", "update-retry", cx, |this, cx| {
                         this.update = UpdateUi::Idle;
-                        this.check_update(cx);
+                        this.check_update(true, cx);
                     }))
                     .child(self.text_button("Dismiss", "update-dismiss", cx, |this, cx| {
                         this.update = UpdateUi::Idle;

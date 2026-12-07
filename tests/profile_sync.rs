@@ -49,7 +49,6 @@ fn active_profile_follows_enabled_and_forgotten_mods() {
         name: "Active".to_owned(),
         loader: LoaderKind::Vanilla,
         mods: vec!["Existing".to_owned()],
-        workshop_ids: Vec::new(),
         last_used: None,
         description: None,
     }];
@@ -83,7 +82,6 @@ fn active_profile_follows_enabled_and_forgotten_mods() {
         name: "Other".to_owned(),
         loader: LoaderKind::Vanilla,
         mods: vec!["Injected".to_owned()],
-        workshop_ids: Vec::new(),
         last_used: None,
         description: None,
     });
@@ -145,7 +143,6 @@ fn profile(id: &str, name: &str, loader: LoaderKind, mods: &[&str]) -> ModProfil
         name: name.to_owned(),
         loader,
         mods: mods.iter().map(|entry| (*entry).to_owned()).collect(),
-        workshop_ids: Vec::new(),
         last_used: None,
         description: None,
     }
@@ -183,9 +180,6 @@ fn startup_should_apply_the_active_profile_to_default_txt() {
     let text = fs::read_to_string(&path).expect("read default list");
     assert!(text.contains("mod = Profile,"));
     assert!(!text.contains("mod = Disk,"));
-    let recovery =
-        fs::read_to_string(knox_launcher::store::recovery_path(&path)).expect("read recovery copy");
-    assert!(recovery.contains("mod = Disk,"));
 }
 
 #[test]
@@ -242,8 +236,8 @@ fn activating_a_profile_should_validate_with_the_profile_loader() {
 }
 
 #[test]
-fn external_edits_should_be_overwritten_and_recoverable() {
-    if !child_process("external_edits_should_be_overwritten_and_recoverable") {
+fn external_edits_should_be_overwritten() {
+    if !child_process("external_edits_should_be_overwritten") {
         return;
     }
     let root = child_root();
@@ -267,14 +261,11 @@ fn external_edits_should_be_overwritten_and_recoverable() {
     let text = fs::read_to_string(&path).expect("read list");
     assert!(text.contains("mod = Profile,"));
     assert!(!text.contains("mod = External,"));
-    let recovery =
-        fs::read_to_string(knox_launcher::store::recovery_path(&path)).expect("read recovery copy");
-    assert!(recovery.contains("mod = External,"));
 }
 
 #[test]
-fn deleting_mod_files_should_keep_the_workshop_id_for_reinstall() {
-    if !child_process("deleting_mod_files_should_keep_the_workshop_id_for_reinstall") {
+fn deleting_mod_files_should_remove_the_mod_from_profiles() {
+    if !child_process("deleting_mod_files_should_remove_the_mod_from_profiles") {
         return;
     }
     let root = child_root();
@@ -295,17 +286,14 @@ fn deleting_mod_files_should_keep_the_workshop_id_for_reinstall() {
         cache_dir: None,
     };
     let mut session = Session::with_env(detect);
-    let mut active = profile("active", "Active", LoaderKind::Vanilla, &["Gone", "Keep"]);
-    active.workshop_ids = vec!["42".to_owned()];
-    let mut other = profile("other", "Other", LoaderKind::Vanilla, &["Gone"]);
-    other.workshop_ids = vec!["42".to_owned()];
+    let active = profile("active", "Active", LoaderKind::Vanilla, &["Gone", "Keep"]);
+    let other = profile("other", "Other", LoaderKind::Vanilla, &["Gone"]);
     session.profiles = vec![active, other];
     session.active_profile = Some("active".to_owned());
 
     session.forget_mod_everywhere("Gone").expect("forget the deleted mod");
 
     assert!(session.profiles.iter().all(|entry| !entry.mods.iter().any(|id| id == "Gone")));
-    assert!(session.profiles.iter().all(|entry| entry.workshop_ids.iter().any(|id| id == "42")));
     let text = fs::read_to_string(&path).expect("read list");
     assert!(!text.contains("mod = Gone,"));
     assert!(text.contains("mod = Keep,"));
@@ -336,28 +324,6 @@ fn activating_a_profile_without_default_txt_should_fail_and_keep_the_previous_on
     let error = session.activate_profile("two").expect_err("activation needs a target");
     assert!(matches!(error, AppError::NoTarget));
     assert_eq!(session.active_profile.as_deref(), Some("one"));
-}
-
-#[test]
-fn sync_should_keep_imported_workshop_ids_for_missing_mods() {
-    if !child_process("sync_should_keep_imported_workshop_ids_for_missing_mods") {
-        return;
-    }
-    let root = child_root();
-    let cache = root.join("Zomboid");
-    write_list(&cache, &["A"]);
-    write_mod(&cache, "A");
-    write_mod(&cache, "B");
-    let mut session = Session::with_env(env(&root));
-    let mut active = profile("active", "Active", LoaderKind::Vanilla, &["A"]);
-    active.workshop_ids = vec!["999".to_owned()];
-    session.profiles = vec![active];
-    session.active_profile = Some("active".to_owned());
-
-    session.toggle("B", true).expect("enable a mod");
-
-    let stored = session.active_profile().expect("active profile");
-    assert!(stored.workshop_ids.iter().any(|id| id == "999"));
 }
 
 #[test]

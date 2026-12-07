@@ -36,12 +36,18 @@ fn read_lines(path: &Path) -> io::Result<(Vec<String>, &'static str, bool)> {
     Ok((lines, newline, trailing))
 }
 
-fn save_lines(path: &Path, lines: &[String], newline: &str, trailing: bool) -> io::Result<()> {
+fn save_lines(
+    path: &Path,
+    lines: &[String],
+    newline: &str,
+    trailing: bool,
+    game_running: bool,
+) -> io::Result<()> {
     let mut text = lines.join(newline);
     if trailing {
         text.push_str(newline);
     }
-    save_guarded(path, text.as_bytes())
+    save_guarded(path, text.as_bytes(), game_running)
 }
 
 fn split_inline_comment(text: &str) -> (&str, &str) {
@@ -167,12 +173,16 @@ impl GameSettings {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline)
+        self.save_with_game_running(crate::store::game_running())
+    }
+
+    pub fn save_with_game_running(&self, game_running: bool) -> io::Result<()> {
+        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline, game_running)
     }
 }
 
-fn save_guarded(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::store::write_guarded(path, bytes, crate::store::game_running()).map_err(io::Error::other)
+fn save_guarded(path: &Path, bytes: &[u8], game_running: bool) -> io::Result<()> {
+    crate::store::write_guarded(path, bytes, game_running).map_err(io::Error::other)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,7 +321,11 @@ impl ModSettings {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline)
+        self.save_with_game_running(crate::store::game_running())
+    }
+
+    pub fn save_with_game_running(&self, game_running: bool) -> io::Result<()> {
+        save_lines(&self.path, &self.lines, self.newline, self.trailing_newline, game_running)
     }
 
     #[must_use]

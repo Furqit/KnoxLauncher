@@ -5,7 +5,15 @@ use super::*;
 
 impl KnoxApp {
     pub(in crate::ui) fn mod_workshop_id(&self, item: &InstalledMod) -> Option<u64> {
-        item.workshop_id.or_else(|| self.mod_matched.get(&item.id).copied())
+        self.workshop_index.workshop_for(&item.id)
+    }
+
+    pub(in crate::ui) fn mod_for_workshop(&self, workshop_id: &str) -> Option<&InstalledMod> {
+        self.session.mods.iter().find(|item| self.workshop_index.matches(item, workshop_id))
+    }
+
+    pub(in crate::ui) fn workshop_installed(&self, workshop_id: &str) -> bool {
+        self.workshop_index.contains(workshop_id)
     }
 
     pub(in crate::ui) fn start_mod_matching(&mut self, cx: &mut Context<Self>) {
@@ -22,7 +30,7 @@ impl KnoxApp {
             .session
             .mods
             .iter()
-            .filter(|item| item.workshop_id.is_none() && !self.mod_matched.contains_key(&item.id))
+            .filter(|item| self.mod_workshop_id(item).is_none())
             .filter_map(|item| {
                 let name = item.name.trim();
                 (!name.is_empty()).then(|| (item.id.clone(), name.to_owned()))
@@ -204,6 +212,8 @@ impl KnoxApp {
         self.mod_generation = self.mod_generation.wrapping_add(1);
         self.mod_view = None;
         self.session_revision = self.session.revision;
+        self.workshop_index =
+            crate::mods::WorkshopIndex::build(&self.session.mods, &self.mod_matched);
         self.enabled_ids = self
             .session
             .list
@@ -244,8 +254,7 @@ impl KnoxApp {
             self.mod_search.insert(item.id.clone(), search);
             let cover = self
                 .mod_workshop_id(item)
-                .and_then(|workshop| workshop::preview_path(&workshop.to_string()))
-                .filter(|path| path.is_file())
+                .and_then(|workshop| workshop::display_thumbnail(&workshop.to_string()))
                 .or_else(|| poster_of(item));
             if let Some(cover) = cover {
                 self.mod_covers.insert(item.id.clone(), cover);
@@ -254,29 +263,8 @@ impl KnoxApp {
     }
 
     pub(in crate::ui) fn sync_session_derived(&mut self) {
-        if self.session_revision == self.session.revision {
-            return;
-        }
-        self.session_revision = self.session.revision;
-        self.mod_view = None;
-        self.enabled_ids = self
-            .session
-            .list
-            .as_ref()
-            .map(|list| list.mods.iter().cloned().collect())
-            .unwrap_or_default();
-        self.enabled_count = enabled_count(self.session.list.as_ref(), &self.session.mods);
-        let by_id: std::collections::HashMap<&str, &InstalledMod> =
-            self.session.mods.iter().map(|item| (item.id.as_str(), item)).collect();
-        self.profile_jars.clear();
-        for profile in &self.session.profiles {
-            let jars = profile
-                .mods
-                .iter()
-                .filter_map(|id| by_id.get(id.as_str()))
-                .map(|item| item.jars.len())
-                .sum();
-            self.profile_jars.insert(profile.id.clone(), jars);
+        if self.session_revision != self.session.revision {
+            self.refresh_mod_caches();
         }
     }
 
@@ -340,18 +328,19 @@ impl KnoxApp {
             let tags = &self.mod_tags;
             let updates = &self.mod_updates;
             let search = &self.mod_search;
+            let workshop_index = &self.workshop_index;
             let keeps = |item: &InstalledMod| {
                 mod_type.keeps(item)
                     && (!profile_only
                         || profile_mods.as_ref().is_none_or(|mods| mods.contains(item.id.as_str())))
-                    && source.keeps(item)
+                    && source.keeps(item, workshop_index)
                     && status.keeps(enabled_ids.contains(item.id.as_str()))
                     && (show_disabled || enabled_ids.contains(item.id.as_str()))
                     && jar_filter.is_none_or(|want| !item.jars.is_empty() == want)
                     && config_filter
                         .is_none_or(|want| config_ids.iter().any(|id| id == &item.id) == want)
                     && (categories.is_empty()
-                        || item.workshop_id.is_some_and(|id| {
+                        || workshop_index.workshop_for(&item.id).is_some_and(|id| {
                             tags.get(&id.to_string()).is_some_and(|tags| {
                                 tags.iter().any(|tag| {
                                     categories
@@ -361,7 +350,9 @@ impl KnoxApp {
                             })
                         }))
                     && (!updates_only
-                        || item.workshop_id.is_some_and(|id| updates.contains(&id.to_string())))
+                        || workshop_index
+                            .workshop_for(&item.id)
+                            .is_some_and(|id| updates.contains(&id.to_string())))
                     && (query.is_empty()
                         || search.get(&item.id).is_some_and(|text| text.contains(&query)))
             };
@@ -475,73 +466,52 @@ impl KnoxApp {
         });
 
         if self.scanning {
-            page =
-                page.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .px_4()
-                        .py_3()
-                        .rounded(px(6.))
-                        .bg(rgb(CARD))
-                        .border_1()
-                        .border_color(rgb(RULE))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(spinner("mods:scan-spinner", 16., ACCENT))
-                                .child(sans(div(), 12.).text_color(rgb(TEXT)).child(
-                                    "Scanning installed mods & checking loader metadata...",
-                                )),
-                        )
-                        .child(
-                            div()
-                                .w(px(160.))
-                                .h(px(6.))
-                                .rounded_full()
-                                .bg(rgb(HOVER))
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .w(gpui_kit::relative(0.75))
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(rgb(BLUE)),
-                                ),
-                        ),
-                );
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(6.))
+                    .bg(rgb(CARD))
+                    .border_1()
+                    .border_color(rgb(RULE))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(spinner("mods:scan-spinner", 16., ACCENT))
+                            .child(
+                                sans(div(), 12.)
+                                    .text_color(rgb(TEXT))
+                                    .child("Scanning installed mods & checking loader metadata..."),
+                            ),
+                    )
+                    .child(sans(div(), 11.).text_color(rgb(MUTED)).child("This can take a moment")),
+            );
             return page;
         }
 
         let profile_empty = self.mod_profile_only && self.session.active_profile().is_some();
 
         if ordered.is_empty() {
-            let mut empty = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_6()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(RULE))
-                .child(sans(div(), 13.).text_color(rgb(MUTED)).child(
-                    if self.session.install.is_none() {
-                        "No Project Zomboid install found."
-                    } else if profile_empty {
-                        "This profile has no mods yet."
-                    } else {
-                        "No mods match these filters."
-                    },
-                ))
-                .child(sans(div(), 11.).text_color(rgb(MUTED)).child(if profile_empty {
+            let mut empty = empty_state(
+                if self.session.install.is_none() {
+                    "No Project Zomboid install found."
+                } else if profile_empty {
+                    "This profile has no mods yet."
+                } else {
+                    "No mods match these filters."
+                },
+                if profile_empty {
                     "Use All installed to add mods from your library."
                 } else {
                     "Results are cached, so the last search opens instantly next time."
-                }));
+                },
+            );
             if profile_empty {
                 empty = empty.child(
                     sans(div(), 11.)
@@ -734,6 +704,14 @@ impl KnoxApp {
                         true,
                         cx,
                         |this, cx| this.confirm_uninstall_selected(cx),
+                    ))
+                    .child(self.bulk_button(
+                        "mods-selection-done",
+                        "done",
+                        "Done",
+                        false,
+                        cx,
+                        |this, cx| this.clear_mod_selection(cx),
                     )),
             )
     }
@@ -792,7 +770,7 @@ impl KnoxApp {
         let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
         match self.session.enable_compatible(&ids) {
             Ok(count) => {
-                self.message(format!("Enabled {count} mod(s)"), cx);
+                self.message(format!("Enabled {}", counted(count, "mod", "mods")), cx);
                 self.clear_mod_selection(cx);
                 self.refresh_mod_caches();
                 cx.notify();
@@ -805,7 +783,7 @@ impl KnoxApp {
         let ids: Vec<String> = self.mod_selected.iter().cloned().collect();
         match self.session.disable_mods(&ids) {
             Ok(count) => {
-                self.message(format!("Disabled {count} mod(s)"), cx);
+                self.message(format!("Disabled {}", counted(count, "mod", "mods")), cx);
                 self.clear_mod_selection(cx);
                 self.refresh_mod_caches();
                 cx.notify();

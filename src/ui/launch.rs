@@ -14,6 +14,7 @@ impl KnoxApp {
         let pid = self.game_pid.or_else(crate::platform::game_pid);
         let Some(pid) = pid else {
             self.game_running = false;
+            self.session.game_running = false;
             self.message("Game is not running", cx);
             return;
         };
@@ -21,6 +22,7 @@ impl KnoxApp {
             Ok(()) => {
                 self.game_running = false;
                 self.game_pid = None;
+                self.session.game_running = false;
                 self.message("Game stopped", cx);
             }
             Err(error) => self.fail("Could not stop the game", &error, cx),
@@ -36,6 +38,7 @@ impl KnoxApp {
             Ok(mut child) => {
                 self.game_running = true;
                 self.game_pid = Some(child.id());
+                self.session.game_running = true;
                 self.message("Game launched", cx);
                 if self.session.settings.minimize_on_launch {
                     window.minimize_window();
@@ -44,6 +47,9 @@ impl KnoxApp {
                     let status = cx.background_executor().spawn(async move { child.wait() }).await;
                     let _ = this.update(cx, |this, cx| match status {
                         Ok(status) => {
+                            this.game_running = false;
+                            this.game_pid = None;
+                            this.session.game_running = false;
                             this.message(format!("Launch exited with {}", exit_text(status)), cx);
                         }
                         Err(error) => this.fail("Launch wait failed", &error, cx),
@@ -147,10 +153,7 @@ impl KnoxApp {
         let remove_dir = item.dir.clone();
         let remove_key = workshop_link.map_or_else(|| item.id.clone(), |id| id.to_string());
         let remove_name = if item.name.is_empty() { item.id.clone() } else { item.name.clone() };
-        let preview = workshop
-            .and_then(|workshop| workshop::preview_path(&workshop.to_string()))
-            .filter(|path| path.is_file())
-            .or_else(|| poster_of(item));
+        let preview = self.mod_covers.get(&item.id).cloned();
         let cover = preview.map_or_else(
             || {
                 div()
@@ -168,36 +171,14 @@ impl KnoxApp {
         let disk =
             self.detail_disk.as_ref().filter(|(id, _)| id == &item.id).and_then(|(_, size)| *size);
 
-        let mut tags = div().flex().items_center().gap_2().child(
-            mono(div(), 9.)
-                .px_2()
-                .py_1()
-                .rounded(px(4.))
-                .bg(rgb(CARD_2))
-                .text_color(rgb(MUTED))
-                .child(
-                    order.map_or_else(|| "#---".to_owned(), |index| format!("#{:03}", index + 1)),
-                ),
-        );
-        tags = tags.child(
-            mono(div(), 9.)
-                .px_2()
-                .py_1()
-                .rounded(px(4.))
-                .bg(rgb(BADGE_LOADER_BG))
-                .text_color(rgb(BADGE_LOADER_FG))
-                .child(loader_label(item.loader)),
-        );
+        let mut tags = div().flex().items_center().gap_2().child(badge(
+            order.map_or_else(|| "#---".to_owned(), |index| format!("#{:03}", index + 1)),
+            MUTED,
+            CARD_2,
+        ));
+        tags = tags.child(badge(loader_label(item.loader), BADGE_LOADER_FG, BADGE_LOADER_BG));
         if !item.jars.is_empty() {
-            tags = tags.child(
-                mono(div(), 9.)
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.))
-                    .bg(rgb(BADGE_JAR_BG))
-                    .text_color(rgb(BADGE_JAR_FG))
-                    .child("JAR"),
-            );
+            tags = tags.child(badge("JAR", BADGE_JAR_FG, BADGE_JAR_BG));
         }
         if let Some(version) = &item.version {
             tags = tags.child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!("v{version}")));
@@ -437,7 +418,7 @@ impl KnoxApp {
                                 sans(div(), 13.)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT))
-                                    .child("Descriptions"),
+                                    .child("Description"),
                             )
                             .child(
                                 sans(div(), 10.)
@@ -492,8 +473,34 @@ impl KnoxApp {
                         .border_color(rgb(RULE))
                         .child(
                             sans(div(), 11.)
+                                .id("detail-toggle")
+                                .tag(|| "detail-toggle".to_string())
+                                .role(gpui_kit::Role::Button)
+                                .aria_label(if enabled { "Disable mod" } else { "Enable mod" })
+                                .interactive()
+                                .px_4()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(TEXT))
+                                .hover(|el| el.bg(rgb(CARD_2)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let current =
+                                        is_enabled(this.session.list.as_ref(), &toggle_id);
+                                    match this.session.toggle(&toggle_id, !current) {
+                                        Ok(()) => this.message("Updated the active profile", cx),
+                                        Err(error) => this.fail("Toggle failed", &error, cx),
+                                    }
+                                }))
+                                .child(if enabled { "Disable" } else { "Enable" }),
+                        )
+                        .child(
+                            sans(div(), 11.)
                                 .id("detail-uninstall")
                                 .tag(|| "detail-uninstall".to_string())
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("Uninstall mod")
                                 .interactive()
                                 .px_4()
                                 .py_1()
@@ -525,45 +532,14 @@ impl KnoxApp {
                                 }))
                                 .child("Uninstall"),
                         )
-                        .child(
-                            sans(div(), 11.)
-                                .id("detail-toggle")
-                                .tag(|| "detail-toggle".to_string())
-                                .interactive()
-                                .px_4()
-                                .py_1()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(rgb(RULE))
-                                .text_color(rgb(TEXT))
-                                .hover(|el| el.bg(rgb(CARD_2)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let current =
-                                        is_enabled(this.session.list.as_ref(), &toggle_id);
-                                    match this.session.toggle(&toggle_id, !current) {
-                                        Ok(()) => this.message("Updated the active set", cx),
-                                        Err(error) => this.fail("Toggle failed", &error, cx),
-                                    }
-                                }))
-                                .child(if enabled { "Disable" } else { "Enable" }),
-                        )
-                        .child(
-                            sans(div(), 11.)
-                                .id("detail-done")
-                                .tag(|| "detail-done".to_string())
-                                .interactive()
-                                .px_4()
-                                .py_1()
-                                .rounded(px(4.))
-                                .bg(rgb(BLUE))
-                                .text_color(rgb(INK))
-                                .hover(hover_dim)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.detail = None;
-                                    cx.notify();
-                                }))
-                                .child("Done"),
-                        ),
+                        .child(primary_button(
+                            "detail-done",
+                            "Done",
+                            cx.listener(|this, _, _, cx| {
+                                this.detail = None;
+                                cx.notify();
+                            }),
+                        )),
                 )
             },
         )

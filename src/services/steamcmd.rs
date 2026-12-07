@@ -8,8 +8,6 @@ use std::time::Duration;
 use crate::model::Platform;
 use crate::platform;
 
-pub const APP_ID: &str = "108600";
-
 #[derive(Debug, thiserror::Error)]
 pub enum SteamcmdError {
     #[error("could not download SteamCMD: {0}")]
@@ -328,7 +326,14 @@ pub fn download_item_with(
         return Err(SteamcmdError::Run("invalid id".to_owned()));
     }
     let mut child = platform::hidden_command(steamcmd)
-        .args(["+login", "anonymous", "+workshop_download_item", APP_ID, id, "+quit"])
+        .args([
+            "+login",
+            "anonymous",
+            "+workshop_download_item",
+            crate::steam::APP_ID_STR,
+            id,
+            "+quit",
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -395,8 +400,7 @@ pub fn download_item_with(
         .or_else(|| {
             steamcmd
                 .parent()
-                .map(|parent| parent.join("steamapps/workshop/content"))
-                .map(|path| path.join(APP_ID).join(id))
+                .map(|parent| crate::steam::workshop_item(&parent.join("steamapps"), id))
         })
         .filter(|path| path.is_dir())
         .ok_or_else(|| {
@@ -464,7 +468,7 @@ fn parse_download_path(line: &str) -> Option<PathBuf> {
 
 #[must_use]
 pub fn steam_manages(library: &Path, id: &str) -> bool {
-    let acf = library.join("steamapps/workshop/appworkshop_108600.acf");
+    let acf = crate::steam::appworkshop_acf(&library.join("steamapps"));
     std::fs::read_to_string(acf).map(|text| text.contains(&format!("\"{id}\""))).unwrap_or(false)
 }
 
@@ -475,7 +479,7 @@ pub fn remove_item(library: &Path, id: &str) -> Result<(), SteamcmdError> {
     if steam_manages(library, id) {
         return Err(SteamcmdError::SteamManaged);
     }
-    let root = library.join("steamapps/workshop/content").join(APP_ID);
+    let root = crate::steam::workshop_content(&library.join("steamapps"));
     let target = root.join(id);
     if !target.starts_with(&root) {
         return Err(SteamcmdError::Run("path is outside the Workshop folder".to_owned()));

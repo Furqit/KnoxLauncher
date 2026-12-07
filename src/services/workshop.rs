@@ -7,8 +7,6 @@ use std::time::Duration;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-pub const APP_ID: u32 = 108_600;
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkshopItem {
     pub id: String,
@@ -44,6 +42,8 @@ impl Sort {
 pub enum WorkshopError {
     #[error("Steam returned no data")]
     Empty,
+    #[error("Steam changed the Workshop page; the list could not be read")]
+    LayoutChanged,
     #[error("Steam request failed: {0}")]
     Request(String),
     #[error("could not read the response: {0}")]
@@ -60,8 +60,9 @@ pub fn browse(
     days: Option<u64>,
 ) -> Result<(Vec<WorkshopItem>, u64), WorkshopError> {
     let searching = !search.trim().is_empty();
+    let app_id = crate::steam::APP_ID;
     let mut url = format!(
-        "https://steamcommunity.com/workshop/browse/?appid={APP_ID}&section=readytouseitems&numperpage={PAGE_SIZE}&p={page}"
+        "https://steamcommunity.com/workshop/browse/?appid={app_id}&section=readytouseitems&numperpage={PAGE_SIZE}&p={page}"
     );
     if !searching {
         url.push_str("&browsesort=");
@@ -83,7 +84,43 @@ pub fn browse(
         url.push_str(&encode(tag));
     }
     let html = get(&url)?;
-    parse_browse(&html)
+    match parse_browse(&html) {
+        Ok(result) => Ok(result),
+        Err(WorkshopError::LayoutChanged) => {
+            let ids = scan_item_ids(&html);
+            if ids.is_empty() {
+                return Err(WorkshopError::LayoutChanged);
+            }
+            let items = details(&ids)?;
+            let total = items.len() as u64;
+            Ok((items, total))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn scan_item_ids(html: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut cursor = 0;
+    while cursor < html.len() {
+        let Some(offset) = html[cursor..].find("filedetails/?id=") else {
+            break;
+        };
+        let index = cursor + offset + "filedetails/?id=".len();
+        if index >= html.len() {
+            break;
+        }
+        let digits: String = html[index..].chars().take_while(char::is_ascii_digit).collect();
+        let step = digits.len().max(1);
+        if !digits.is_empty() && !ids.contains(&digits) {
+            ids.push(digits);
+            if ids.len() >= PAGE_SIZE {
+                break;
+            }
+        }
+        cursor = index + step;
+    }
+    ids
 }
 
 fn installed_times_path() -> Option<PathBuf> {
@@ -125,14 +162,6 @@ fn numeric_id(id: &str) -> bool {
 }
 
 #[must_use]
-pub fn preview_path(id: &str) -> Option<PathBuf> {
-    if !numeric_id(id) {
-        return None;
-    }
-    crate::settings::config_dir().map(|dir| dir.join("cache/thumbs").join(format!("{id}.jpg")))
-}
-
-#[must_use]
 pub fn thumbnail_path(id: &str) -> Option<PathBuf> {
     if !numeric_id(id) {
         return None;
@@ -142,15 +171,12 @@ pub fn thumbnail_path(id: &str) -> Option<PathBuf> {
 
 #[must_use]
 pub fn display_thumbnail(id: &str) -> Option<PathBuf> {
-    thumbnail_path(id)
-        .filter(|path| path.is_file())
-        .or_else(|| preview_path(id).filter(|path| path.is_file()))
+    thumbnail_path(id).filter(|path| path.is_file())
 }
 
 #[must_use]
 pub fn thumbnail_ready(id: &str) -> bool {
     thumbnail_path(id).is_some_and(|path| preview_ready(&path))
-        || preview_path(id).is_some_and(|path| preview_ready(&path))
 }
 
 fn thumbnail_url(url: &str) -> String {
@@ -206,6 +232,19 @@ fn image_host_allowed(host: &str) -> bool {
 
 fn preview_url_allowed(url: &str) -> bool {
     url_host(url).is_some_and(|host| image_host_allowed(&host))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImagePolicy {
+    Preview,
+    Description,
+}
+
+fn image_allowed(policy: ImagePolicy, url: &str) -> bool {
+    match policy {
+        ImagePolicy::Preview => preview_url_allowed(url),
+        ImagePolicy::Description => description_image_allowed(url),
+    }
 }
 
 #[must_use]
@@ -306,10 +345,10 @@ fn redirect_target(current: &str, location: &str) -> Option<String> {
     None
 }
 
-fn fetch_image(url: &str) -> Result<Vec<u8>, WorkshopError> {
+fn fetch_image(url: &str, policy: ImagePolicy) -> Result<Vec<u8>, WorkshopError> {
     let mut current = url.to_owned();
     for _ in 0..6 {
-        if !description_image_allowed(&current) {
+        if !image_allowed(policy, &current) {
             return Err(WorkshopError::Request("blocked image host".to_owned()));
         }
         let response = ureq::get(&current)
@@ -353,8 +392,8 @@ fn write_image(temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-fn fetch_image_to(path: &Path, temp: &Path, url: &str) -> bool {
-    let ok = fetch_image(url).is_ok_and(|bytes| write_image(temp, &bytes).is_ok());
+fn fetch_image_to(path: &Path, temp: &Path, url: &str, policy: ImagePolicy) -> bool {
+    let ok = fetch_image(url, policy).is_ok_and(|bytes| write_image(temp, &bytes).is_ok());
     if ok && preview_ready(temp) {
         std::fs::rename(temp, path).is_ok()
     } else {
@@ -392,7 +431,7 @@ pub fn download_description_images(urls: &[String]) {
             for (path, url) in chunk {
                 scope.spawn(move || {
                     let temp = unique_temp(path);
-                    fetch_image_to(path, &temp, url);
+                    fetch_image_to(path, &temp, url, ImagePolicy::Description);
                     release(path);
                 });
             }
@@ -468,7 +507,7 @@ fn preview_job(item: &WorkshopItem) -> Option<(PathBuf, String)> {
 
 fn fetch_preview(path: &Path, url: &str) -> bool {
     let temp = unique_temp(path);
-    let ok = fetch_image_to(path, &temp, url);
+    let ok = fetch_image_to(path, &temp, url, ImagePolicy::Preview);
     release(path);
     ok
 }
@@ -572,40 +611,6 @@ pub fn parse_id(input: &str) -> Option<String> {
     if digits.is_empty() { None } else { Some(digits) }
 }
 
-pub fn cache_path() -> Option<PathBuf> {
-    crate::settings::config_dir().map(|dir| dir.join("cache/browse.json"))
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct BrowseCache {
-    pub key: String,
-    pub items: Vec<WorkshopItem>,
-    pub total: u64,
-    pub saved_at: u64,
-}
-
-pub fn load_browse_cache() -> Option<BrowseCache> {
-    let path = cache_path()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-pub fn save_browse_cache(key: &str, items: &[WorkshopItem], total: u64) {
-    let Some(path) = cache_path() else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let saved_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let cache = BrowseCache { key: key.to_owned(), items: items.to_vec(), total, saved_at };
-    if let Ok(text) = serde_json::to_string(&cache) {
-        let _ = crate::store::atomic_write(&path, text.as_bytes());
-    }
-}
-
 const BROWSE_PAGE_TTL: u64 = 3600;
 const BROWSE_PAGE_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const BROWSE_PAGE_MAX_FILES: usize = 240;
@@ -625,6 +630,10 @@ fn browse_page_dir() -> Option<PathBuf> {
 
 fn browse_page_path(key: &str, page: u32) -> Option<PathBuf> {
     Some(browse_page_dir()?.join(format!("{}-{page}.json", description_hash(key))))
+}
+
+pub fn page_cache_path(key: &str, page: u32) -> Option<PathBuf> {
+    browse_page_path(key, page)
 }
 
 fn now_secs() -> u64 {
@@ -745,8 +754,7 @@ pub fn page_url(id: &str) -> String {
 }
 
 pub fn open_external(url: &str) {
-    let spec = crate::platform::open_url(crate::platform::current(), url);
-    let _ = spec.spawn();
+    crate::platform::open_url_now(url);
 }
 
 #[must_use]
@@ -840,12 +848,49 @@ fn get(url: &str) -> Result<String, WorkshopError> {
     Err(WorkshopError::Request("request failed".to_owned()))
 }
 
+fn next_payload(html: &str) -> Option<String> {
+    let marker = "self.__next_f.push([1,\"";
+    let mut cursor = 0;
+    while let Some(offset) = html[cursor..].find(marker) {
+        let start = cursor + offset + marker.len() - 1;
+        let Some(end) = quoted_end(html, start) else {
+            break;
+        };
+        if let Ok(payload) = serde_json::from_str::<String>(&html[start..end])
+            && payload.contains("\"results\":[")
+        {
+            return Some(payload);
+        }
+        cursor = end;
+    }
+    None
+}
+
+fn quoted_end(text: &str, start: usize) -> Option<usize> {
+    let mut escaped = false;
+    for (offset, ch) in text[start..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            return Some(start + offset + ch.len_utf8());
+        }
+    }
+    None
+}
+
 fn parse_browse(html: &str) -> Result<(Vec<WorkshopItem>, u64), WorkshopError> {
-    let text = html.replace("\\\"", "\"").replace("\\\\", "\\");
+    let text =
+        next_payload(html).unwrap_or_else(|| html.replace("\\\"", "\"").replace("\\\\", "\\"));
     let marker = "\"results\":[";
-    let at = text.find(marker).ok_or(WorkshopError::Empty)?;
+    let at = text.find(marker).ok_or(WorkshopError::LayoutChanged)?;
     let start = at + marker.len() - 1;
-    let end = array_end(&text, start).ok_or(WorkshopError::Empty)?;
+    let end = array_end(&text, start).ok_or(WorkshopError::LayoutChanged)?;
     let raw: Vec<serde_json::Value> = serde_json::from_str(&text[start..end])
         .map_err(|error| WorkshopError::Json(error.to_string()))?;
     let total = text[..at]

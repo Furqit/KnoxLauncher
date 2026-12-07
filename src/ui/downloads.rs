@@ -50,11 +50,46 @@ fn download_workshop(
 
 impl KnoxApp {
     pub(super) fn start_download(&mut self, id: String, title: String, cx: &mut Context<Self>) {
-        self.start_download_with(id, title, DownloadPurpose::Mod, cx);
+        self.start_download_with(id, title, DownloadPurpose::Mod, false, cx);
     }
 
     pub(super) fn start_workshop_download(&mut self, id: String, cx: &mut Context<Self>) {
         self.start_download(id.clone(), format!("Workshop {id}"), cx);
+    }
+
+    pub(in crate::ui) fn update_loader(
+        &mut self,
+        kind: LoaderKind,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(spec) = crate::loaders::install_spec(kind) else {
+            return;
+        };
+        if self.session.install.is_none() {
+            return;
+        }
+        if self.download.is_some() || !self.download_queue.is_empty() {
+            return;
+        }
+        if kind != LoaderKind::Leaf && !self.steam_update_ready() {
+            self.warn("Steam or SteamCMD is required to update this loader", cx);
+            return;
+        }
+        self.start_download_with(
+            spec.workshop_id.to_owned(),
+            format!("{} loader update", loader_label(kind)),
+            DownloadPurpose::Loader(kind),
+            background,
+            cx,
+        );
+    }
+
+    fn steam_update_ready(&self) -> bool {
+        (self.steam_install_ready()
+            && crate::steam::running()
+            && crate::steam_bridge::helper().is_some())
+            || crate::steamcmd::detect(&self.session.settings).is_some()
     }
 
     pub(super) fn install_loader(&mut self, kind: LoaderKind, cx: &mut Context<Self>) {
@@ -73,6 +108,7 @@ impl KnoxApp {
             spec.workshop_id.to_owned(),
             title,
             DownloadPurpose::Loader(kind),
+            false,
             cx,
         );
     }
@@ -94,13 +130,14 @@ impl KnoxApp {
         id: String,
         title: String,
         purpose: DownloadPurpose,
+        background: bool,
         cx: &mut Context<Self>,
     ) {
         if !crate::model::is_workshop_id(&id) {
             self.show_toast(ToastKind::Error, "Invalid Workshop item id", cx);
             return;
         }
-        if crate::store::game_running() {
+        if self.session.game_running {
             self.warn("Close Project Zomboid before installing or updating mods", cx);
             return;
         }
@@ -115,21 +152,30 @@ impl KnoxApp {
         {
             return;
         }
-        self.browse_open = None;
-        self.detail = None;
+        if background && self.download.is_some() {
+            return;
+        }
+        if !background {
+            self.browse_open = None;
+            self.detail = None;
+        }
         if self.download.is_some() {
             self.download_queue.push_back((id, title, purpose));
             return;
         }
         let steam_ready = self.steam_install_ready();
-        let use_steam = steam_ready && crate::steam_bridge::running();
+        let use_steam = steam_ready && crate::steam::running();
+        let steam_source = matches!(
+            self.session.install.as_ref().map(|install| &install.source),
+            Some(InstallSource::Steam { .. })
+        );
         let steamcmd_ready = steamcmd::detect(&self.session.settings).is_some();
         let loader = match purpose {
             DownloadPurpose::Mod => None,
             DownloadPurpose::Loader(kind) => Some(kind),
         };
         let direct_leaf = loader == Some(LoaderKind::Leaf) && !use_steam && !steamcmd_ready;
-        if purpose == DownloadPurpose::Mod && steam_ready && !use_steam {
+        if purpose == DownloadPurpose::Mod && steam_source && !use_steam {
             self.warn("Steam is not running. Launch Steam to download Workshop mods.", cx);
             return;
         }
@@ -176,7 +222,11 @@ impl KnoxApp {
             paused_ui: false,
             pausable: !use_steam && !direct_leaf && !cfg!(windows),
         });
-        self.downloads_open = true;
+        if background {
+            self.message("Updating loader files in the background", cx);
+        } else {
+            self.downloads_open = true;
+        }
         cx.notify();
 
         let worker_progress = progress.clone();
@@ -214,7 +264,7 @@ impl KnoxApp {
                                 path: install.game_dir.join(".leaf/lib"),
                                 required: Vec::new(),
                                 notice: Some(
-                                    "Leaf proxy downloaded from GitHub. The Workshop loader mod is missing because Steam and SteamCMD are unavailable."
+                                    "Leaf proxy downloaded. The Workshop loader mod is missing because Steam and SteamCMD are unavailable."
                                         .to_owned(),
                                 ),
                             });
@@ -243,19 +293,7 @@ impl KnoxApp {
                                 Err(error) if worker_cancel.load(Ordering::SeqCst) => {
                                     return Err(error);
                                 }
-                                Err(_) => {
-                                    let command = steamcmd::detect(&settings)
-                                        .ok_or_else(|| "SteamCMD is not available".to_owned())?;
-                                    download_workshop(
-                                        &command,
-                                        &id,
-                                        mods_root.as_deref(),
-                                        &worker_progress,
-                                        &worker_cancel,
-                                        &worker_paused,
-                                        loader.is_none(),
-                                    )?
-                                }
+                                Err(error) => return Err(error),
                             }
                         } else {
                             let command = steamcmd::detect(&settings)
@@ -449,8 +487,9 @@ impl KnoxApp {
         if !switchable {
             self.message(
                 format!(
-                    "Blocked: this mod needs the {} loader, but {enabled_non_vanilla} enabled mod(s) need {}.",
+                    "Blocked: this mod needs the {} loader, but {} {}.",
                     loader_label(needed),
+                    counted(enabled_non_vanilla, "enabled mod needs", "enabled mods need"),
                     loader_label(self.session.loader)
                 ),
                 cx,
@@ -458,7 +497,10 @@ impl KnoxApp {
             return false;
         }
         let Some(profile_id) = self.session.active_profile.clone() else {
-            self.session.loader = needed;
+            if let Err(error) = self.session.set_loader(needed) {
+                self.fail("Could not switch loader", &error, cx);
+                return false;
+            }
             if let Err(error) = self.session.enable_compatible(ids) {
                 self.fail("Could not enable the mods", &error, cx);
                 return false;
@@ -514,17 +556,18 @@ impl KnoxApp {
                 self.session.settings.steamcmd = steamcmd::detect(&self.session.settings);
                 let _ = self.session.settings.save();
                 match purpose {
-                    DownloadPurpose::Mod => {
-                        match self.session.reload() {
-                            Ok(()) => {
-                                ids = this_installed(self, &result.path, &id);
-                                self.refresh_session_caches();
-                                dependencies = result.required;
-                            }
-                            Err(error) => self.fail("Refresh failed", &error, cx),
+                    DownloadPurpose::Mod => match self.session.reload() {
+                        Ok(()) => {
+                            self.refresh_session_caches();
+                            ids = this_installed(self, &result.path, &id);
+                            dependencies = result.required;
+                            true
                         }
-                        true
-                    }
+                        Err(error) => {
+                            self.fail("Refresh failed", &error, cx);
+                            false
+                        }
+                    },
                     DownloadPurpose::Loader(kind) => {
                         self.session.refresh_loaders();
                         if self.session.target.is_some()
@@ -537,6 +580,41 @@ impl KnoxApp {
                             self.warn(notice, cx);
                         }
                         if self.detected_loaders.iter().any(|found| found.kind == kind) {
+                            let installed =
+                                self.detected_loaders.iter().find(|found| found.kind == kind).map(
+                                    |found| {
+                                        if kind == LoaderKind::Leaf {
+                                            format!(
+                                                "proxy {}",
+                                                found.version.trim_start_matches("loader-proxy-")
+                                            )
+                                        } else {
+                                            found.version.clone()
+                                        }
+                                    },
+                                );
+                            let marked = if let Some(update) =
+                                self.loader_updates.iter_mut().find(|update| update.kind == kind)
+                            {
+                                update.available = false;
+                                if let Some(installed) = &installed {
+                                    update.installed.clone_from(installed);
+                                    update.latest.clone_from(installed);
+                                }
+                                true
+                            } else {
+                                false
+                            };
+                            if marked {
+                                self.loader_updates_checked_at = crate::loader_update::now_secs();
+                                crate::loader_update::save_cache(
+                                    &crate::loader_update::LoaderUpdateCache {
+                                        checked_at: self.loader_updates_checked_at,
+                                        updates: self.loader_updates.clone(),
+                                    },
+                                );
+                            }
+                            crate::workshop::mark_installed(&id);
                             self.message(format!("{} loader installed", loader_label(kind)), cx);
                             true
                         } else {
@@ -578,8 +656,7 @@ impl KnoxApp {
                 if dependency == id {
                     continue;
                 }
-                let installed =
-                    self.session.mods.iter().any(|item| item.workshop_matches(&dependency));
+                let installed = self.workshop_installed(&dependency);
                 if installed
                     || self.download_queue.iter().any(|(queued, _, _)| queued == &dependency)
                 {
@@ -594,6 +671,9 @@ impl KnoxApp {
         }
         self.start_queued_download(cx);
         self.resolve_profile_download(cx);
+        if ok && self.download.is_none() {
+            self.apply_loader_updates(false, cx);
+        }
     }
 
     fn start_queued_download(&mut self, cx: &mut Context<Self>) {
@@ -601,7 +681,108 @@ impl KnoxApp {
             return;
         }
         if let Some((next_id, next_title, next_purpose)) = self.download_queue.pop_front() {
-            self.start_download_with(next_id, next_title, next_purpose, cx);
+            self.start_download_with(next_id, next_title, next_purpose, false, cx);
         }
+    }
+
+    pub(in crate::ui) fn start_steamcmd_install(
+        &mut self,
+        open_downloads: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.steamcmd_installing {
+            return;
+        }
+        self.steamcmd_installing = true;
+        self.steamcmd_progress = 0.0;
+        self.steamcmd_stage = "Downloading SteamCMD".to_owned();
+        if open_downloads {
+            self.downloads_open = true;
+        }
+        cx.notify();
+
+        let progress = Arc::new(Mutex::new(steamcmd::InstallProgress {
+            stage: steamcmd::InstallStage::Download,
+            done: 0,
+            total: 0,
+        }));
+        let finished = Arc::new(AtomicBool::new(false));
+        let slot: Arc<Mutex<Option<Result<PathBuf, String>>>> = Arc::new(Mutex::new(None));
+        let worker_progress = progress.clone();
+        let worker_finished = finished.clone();
+        let worker_slot = slot.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let mut report = |state| {
+                        if let Ok(mut current) = worker_progress.lock() {
+                            *current = state;
+                        }
+                    };
+                    let result = steamcmd::install_with_progress(&mut report)
+                        .map_err(|error| error.to_string());
+                    if let Ok(mut slot) = worker_slot.lock() {
+                        *slot = Some(result);
+                    }
+                    worker_finished.store(true, Ordering::SeqCst);
+                })
+                .detach();
+
+            loop {
+                let Ok(state) = progress.lock().map(|state| *state) else {
+                    continue;
+                };
+                let is_finished = finished.load(Ordering::SeqCst);
+                let _ = this.update(cx, |this, cx| {
+                    let before = (
+                        this.steamcmd_progress,
+                        this.steamcmd_stage.clone(),
+                        this.steamcmd_installing,
+                    );
+                    this.steamcmd_progress = state.fraction();
+                    this.steamcmd_stage = state.label().to_owned();
+                    if is_finished {
+                        this.steamcmd_installing = false;
+                        let outcome = slot.lock().ok().and_then(|mut slot| slot.take());
+                        let ok = match outcome {
+                            Some(Ok(path)) => {
+                                this.steamcmd_path = Some(path.clone());
+                                this.session.settings.steamcmd = Some(path);
+                                this.refresh_detection();
+                                if let Err(error) = this.session.settings.save() {
+                                    this.fail("SteamCMD installed, could not save", &error, cx);
+                                } else {
+                                    this.message("SteamCMD installed", cx);
+                                }
+                                true
+                            }
+                            Some(Err(error)) => {
+                                this.fail("SteamCMD install failed", &error, cx);
+                                false
+                            }
+                            None => false,
+                        };
+                        this.steamcmd_progress = if ok { 1.0 } else { 0.0 };
+                        this.download_done.push(("steamcmd".to_owned(), "SteamCMD".to_owned(), ok));
+                        if this.download_done.len() > 5 {
+                            this.download_done.remove(0);
+                        }
+                    }
+                    let after = (
+                        this.steamcmd_progress,
+                        this.steamcmd_stage.clone(),
+                        this.steamcmd_installing,
+                    );
+                    if before != after || is_finished {
+                        cx.notify();
+                    }
+                });
+                if is_finished {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
+        })
+        .detach();
     }
 }

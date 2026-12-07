@@ -1,6 +1,7 @@
 use super::*;
 
 mod downloads;
+mod loader_updates;
 mod sidebar;
 mod topbar;
 mod update;
@@ -18,13 +19,8 @@ impl KnoxApp {
         } else if session.report.issues.is_empty() {
             "Launcher operational".to_owned()
         } else {
-            let blocks = session
-                .report
-                .issues
-                .iter()
-                .filter(|issue| issue.severity == Severity::Block)
-                .count();
-            format!("{blocks} issues need attention")
+            let issues = session.report.issues.len();
+            format!("{} attention", counted(issues, "issue needs", "issues need"))
         };
         let mut app = Self {
             session,
@@ -51,7 +47,6 @@ impl KnoxApp {
             mod_handles: std::collections::HashMap::new(),
             detail: None,
             detail_disk: None,
-            hovered: std::collections::HashSet::new(),
             workshop_link_hover: None,
             menu_guard: None,
             blocked_dialog: false,
@@ -94,16 +89,18 @@ impl KnoxApp {
             browse_search_seq: 0,
             browse_last_fetched: String::new(),
             browse_generation: 0,
-            browse_previews: std::collections::HashSet::new(),
+            browse_previews: std::collections::HashMap::new(),
             browse_images: std::collections::HashMap::new(),
             browse_blocks: Vec::new(),
             browse_detail_loading: None,
-            browse_installed: std::collections::HashSet::new(),
             browse_updates: std::collections::HashSet::new(),
             browse_input: None,
             browse_sub: None,
             browse_sort: workshop::Sort::Popular,
             browse_items: Vec::new(),
+            browse_focus: None,
+            browse_handles: std::collections::HashMap::new(),
+            browse_visible: Vec::new(),
             browse_total: 0,
             browse_page: 1,
             browse_sort_open: false,
@@ -128,7 +125,6 @@ impl KnoxApp {
             config_tab: ConfigTab::Game,
             config_value_input: None,
             quickfix_open: false,
-            focus_key: None,
             return_focus: None,
             steamcmd_path,
             steamcmd_installing: false,
@@ -141,6 +137,7 @@ impl KnoxApp {
             mod_creators: std::collections::HashMap::new(),
             mod_workshop_details: std::collections::HashMap::new(),
             mod_matched: std::collections::HashMap::new(),
+            workshop_index: crate::mods::WorkshopIndex::default(),
             mod_images: std::collections::HashMap::new(),
             mod_matches_loaded: false,
             mod_matches_checked: false,
@@ -161,6 +158,11 @@ impl KnoxApp {
                 .map_or(UpdateUi::Idle, |message| UpdateUi::Failed { message }),
             update_seq: 0,
             update_started: false,
+            update_checked_at: 0,
+            loader_updates: Vec::new(),
+            loader_updates_loading: false,
+            loader_update_seq: 0,
+            loader_updates_checked_at: 0,
         };
         app.refresh_session_caches();
         app
@@ -229,13 +231,13 @@ impl KnoxApp {
         if screen == Screen::Config {
             self.load_config(cx);
         }
-        let blocks = self.session.report.blocks();
+        let blocks = self.session.report.issues.len();
         self.status = if self.session.install.is_none() {
             "No install found".to_owned()
         } else if blocks == 0 {
             "Ready".to_owned()
         } else {
-            format!("{blocks} issues need attention")
+            format!("{} attention", counted(blocks, "issue needs", "issues need"))
         };
         cx.notify();
     }

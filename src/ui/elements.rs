@@ -126,6 +126,31 @@ pub(super) fn settings_heading(title: &'static str, badge: Option<(String, bool)
     head
 }
 
+pub(super) fn settings_row(title: &str, detail: &str, right: gpui_kit::AnyElement) -> Div {
+    div()
+        .w_full()
+        .py_2()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_6()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    sans(div(), 14.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT))
+                        .child(title.to_owned()),
+                )
+                .child(sans(div().truncate(), 12.).text_color(rgb(MUTED)).child(detail.to_owned())),
+        )
+        .child(right)
+}
+
 pub(super) fn close_button(
     id: &'static str,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
@@ -148,6 +173,66 @@ pub(super) fn close_button(
         .hover(|el| el.bg(rgb(HOVER)))
         .on_click(on_click)
         .child(icon(div(), 16.).child("close"))
+}
+
+pub(super) fn dialog_header(
+    title: &str,
+    subtitle: Option<&str>,
+    close_id: &'static str,
+    on_close: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .pl_6()
+        .pr_4()
+        .py_4()
+        .border_b_1()
+        .border_color(rgb(RULE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    sans(div(), 18.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT))
+                        .child(title.to_owned()),
+                )
+                .child(close_button(close_id, on_close)),
+        )
+        .when_some(subtitle, |el, subtitle| {
+            el.child(sans(div(), 11.).text_color(rgb(MUTED)).child(subtitle.to_owned()))
+        })
+}
+
+pub(super) fn dialog_footer() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .px_6()
+        .py_3()
+        .bg(rgb(SIDEBAR))
+        .border_t_1()
+        .border_color(rgb(RULE))
+}
+
+pub(super) fn empty_state(title: &str, body: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_6()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(RULE))
+        .child(sans(div(), 13.).text_color(rgb(TEXT)).child(title.to_owned()))
+        .child(sans(div(), 11.).text_color(rgb(MUTED)).child(body.to_owned()))
 }
 
 pub(super) fn card_icon_button(
@@ -191,6 +276,7 @@ pub(super) fn compact_arrow(
         .aria_label(if glyph == "keyboard_arrow_up" { "Move up" } else { "Move down" })
         .focusable()
         .tab_stop(enabled)
+        .focus_visible(|style| style.shadow(vec![focus_ring()]))
         .when(enabled, move |el| {
             el.cursor_pointer().hover(|el| el.bg(rgb(HOVER)).text_color(rgb(TEXT))).on_click(
                 move |event, window, cx| {
@@ -282,6 +368,34 @@ pub(super) fn menu_item_sized(
         .child(sans(div(), size).child(label))
 }
 
+pub(super) fn brand_mark() -> Div {
+    if let Some(logo) = logo_path() {
+        return div()
+            .flex_shrink_0()
+            .child(img(logo).w(px(32.)).h(px(28.)).flex_shrink_0().object_fit(ObjectFit::Contain));
+    }
+    div()
+        .size(px(28.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(rgb(BLUE_DIM))
+        .text_color(rgb(INK))
+        .child(icon(div(), 18.).child("shield"))
+}
+
+pub(super) fn badge(label: impl Into<String>, fg: u32, bg: u32) -> Div {
+    mono(div(), 9.)
+        .px_2()
+        .py_1()
+        .rounded(px(4.))
+        .bg(rgb(bg))
+        .text_color(rgb(fg))
+        .child(label.into())
+}
+
 pub(super) fn action_button(
     id: String,
     label: &str,
@@ -308,6 +422,73 @@ pub(super) fn action_button(
         .on_click(on_click)
         .child(icon(div(), 16.).child(icon_name))
         .child(sans(div(), 13.).font_weight(FontWeight::SEMIBOLD).child(label.to_owned()))
+}
+
+pub(super) fn primary_button(
+    id: &'static str,
+    label: &str,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    let tag = id.to_owned();
+    div()
+        .id((id.into(), label.to_owned()))
+        .tag(move || tag.clone())
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .interactive()
+        .px_4()
+        .py_1()
+        .rounded(px(4.))
+        .bg(rgb(BLUE))
+        .text_color(rgb(INK))
+        .hover(hover_dim)
+        .on_click(on_click)
+        .child(sans(div(), 11.).child(label.to_owned()))
+}
+
+pub(super) fn danger_button(
+    id: &'static str,
+    label: &str,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    let tag = id.to_owned();
+    div()
+        .id((id.into(), label.to_owned()))
+        .tag(move || tag.clone())
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .interactive()
+        .px_4()
+        .py_1()
+        .rounded(px(4.))
+        .bg(rgb(RUST_DIM))
+        .text_color(rgb(0xffdad7))
+        .hover(hover_dim)
+        .on_click(on_click)
+        .child(sans(div(), 11.).child(label.to_owned()))
+}
+
+pub(super) fn cancel_button(
+    id: &'static str,
+    label: &str,
+    tag: String,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id((id.into(), label.to_owned()))
+        .tag(move || tag.clone())
+        .role(gpui_kit::Role::Button)
+        .aria_label(label)
+        .interactive()
+        .px_4()
+        .py_1()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(RULE))
+        .text_color(rgb(MUTED))
+        .hover(hover_surface_text)
+        .on_click(on_click)
+        .child(sans(div(), 11.).child(label.to_owned()))
 }
 
 pub(super) fn initials(text: &str) -> String {

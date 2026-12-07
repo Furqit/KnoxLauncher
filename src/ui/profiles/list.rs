@@ -9,6 +9,7 @@ impl KnoxApp {
                 .items_center()
                 .justify_between()
                 .gap_4()
+                .flex_wrap()
                 .child(sans(div(), 12.).text_color(rgb(MUTED)).child(
                     "Switch mod loadouts, loader targets, and saved profile configurations.",
                 ))
@@ -24,6 +25,8 @@ impl KnoxApp {
                             sans(div(), 12.)
                                 .id("profile-save")
                                 .tag(|| "profile-save".to_string())
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("New profile")
                                 .interactive()
                                 .flex()
                                 .items_center()
@@ -48,11 +51,18 @@ impl KnoxApp {
                         ),
                 );
 
-        let mut page =
-            div().w_full().max_w(px(920.)).mx_auto().flex().flex_col().gap_5().child(header);
+        let mut page = div()
+            .w_full()
+            .max_w(px(PAGE_FORM_WIDTH))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(header);
 
         if self.session.profiles.is_empty() {
-            return page.child(empty_config("No profiles yet. Save the current set as a profile."));
+            return page
+                .child(empty_config("No profiles yet. Save the current mods as a profile."));
         }
 
         let total = self.session.profiles.len();
@@ -371,9 +381,7 @@ impl KnoxApp {
                 }),
             ))
             .child(menu_divider());
-        for loader in
-            [LoaderKind::Vanilla, LoaderKind::ZombieBuddy, LoaderKind::Avrix, LoaderKind::Leaf]
-        {
+        for loader in LoaderKind::ALL {
             let loader_id = id.clone();
             let glyph = if profile.loader == loader {
                 "radio_button_checked"

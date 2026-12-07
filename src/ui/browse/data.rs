@@ -20,16 +20,18 @@ impl KnoxApp {
         if items.is_empty() {
             return;
         }
-        let mut ready: Vec<String> = Vec::new();
+        let mut ready: Vec<(String, PathBuf)> = Vec::new();
         let mut pending = Vec::new();
         for item in items {
-            if workshop::thumbnail_ready(&item.id) {
-                ready.push(item.id.clone());
+            if let Some(path) = workshop::display_thumbnail(&item.id) {
+                ready.push((item.id.clone(), path));
             } else {
                 pending.push(item);
             }
         }
-        self.browse_previews.extend(ready);
+        for (id, path) in ready {
+            self.browse_previews.insert(id, path);
+        }
         if pending.is_empty() {
             cx.notify();
             return;
@@ -41,8 +43,8 @@ impl KnoxApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 for id in ids {
-                    if workshop::thumbnail_ready(&id) {
-                        this.browse_previews.insert(id);
+                    if let Some(path) = workshop::display_thumbnail(&id) {
+                        this.browse_previews.insert(id, path);
                     }
                 }
                 cx.notify();
@@ -142,18 +144,12 @@ impl KnoxApp {
 
     pub(in crate::ui) fn refresh_browse_caches(&mut self) {
         self.browse_updates.clear();
-        self.browse_installed.clear();
-        for entry in &self.session.mods {
-            if let Some(id) = entry.workshop_id {
-                self.browse_installed.insert(id.to_string());
-            }
-        }
         let times = workshop::installed_times();
         for item in self.browse_stream.iter().chain(self.browse_items.iter()) {
-            if workshop::thumbnail_ready(&item.id) {
-                self.browse_previews.insert(item.id.clone());
+            if let Some(path) = workshop::display_thumbnail(&item.id) {
+                self.browse_previews.insert(item.id.clone(), path);
             }
-            let installed = self.browse_installed.contains(&item.id);
+            let installed = self.workshop_installed(&item.id);
             if installed && self.workshop_updated(item, &times) {
                 self.browse_updates.insert(item.id.clone());
             }
@@ -213,8 +209,9 @@ impl KnoxApp {
                 }
                 if changed {
                     if this.browse_generation == generation && this.browse_page == 1 {
-                        workshop::save_browse_cache(
+                        workshop::save_browse_page(
                             &this.browse_stream_key,
+                            1,
                             &this.browse_items,
                             this.browse_total,
                         );
@@ -321,14 +318,8 @@ impl KnoxApp {
             cx.notify();
             return;
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
         if page == 1
-            && let Some(cache) = workshop::load_browse_cache()
-            && cache.key == key
-            && now.saturating_sub(cache.saved_at) < 600
-            && !cache.items.is_empty()
+            && let Some(cache) = workshop::load_browse_page(&key, 1)
         {
             self.browse_items = cache.items.clone();
             self.browse_total = cache.total;
@@ -427,7 +418,7 @@ impl KnoxApp {
                         this.refresh_browse_caches();
                         this.grid_generation += 1;
                         if this.browse_page == 1 && save_key == this.browse_stream_key {
-                            workshop::save_browse_cache(&save_key, &this.browse_items, total);
+                            workshop::save_browse_page(&save_key, 1, &this.browse_items, total);
                         }
                         let kept =
                             this.browse_items.iter().filter(|item| this.browse_keeps(item)).count();

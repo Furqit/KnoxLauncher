@@ -52,10 +52,6 @@ impl KnoxApp {
             Ok(count) => resolved += count,
             Err(error) => errors.push(error),
         }
-        match self.resolve_missing_mods(cx) {
-            Ok(count) => resolved += count,
-            Err(error) => errors.push(error),
-        }
         match self.resolve_load_order() {
             Ok(count) => resolved += count,
             Err(error) => errors.push(error),
@@ -71,7 +67,7 @@ impl KnoxApp {
                 self.warn("Nothing could be resolved automatically", cx);
             }
         } else {
-            self.message(format!("Resolved {resolved} issue(s)"), cx);
+            self.message(format!("Resolved {}", counted(resolved, "issue", "issues")), cx);
         }
         cx.notify();
     }
@@ -83,7 +79,7 @@ impl KnoxApp {
                     self.warn("Nothing could be resolved in this category", cx);
                 }
                 Ok(RequirementOutcome::Resolved(count)) => {
-                    self.message(format!("Resolved {count} issue(s)"), cx);
+                    self.message(format!("Resolved {}", counted(count, "issue", "issues")), cx);
                 }
                 Ok(RequirementOutcome::Started) => {}
                 Err(error) => self.fail("Could not resolve the category", &error, cx),
@@ -92,19 +88,20 @@ impl KnoxApp {
             return;
         }
         let result = match group {
-            IssueGroup::MissingMods => self.resolve_missing_mods(cx),
+            IssueGroup::MissingMods | IssueGroup::Duplicates | IssueGroup::LauncherData => {
+                self.warn("This category needs manual changes", cx);
+                return;
+            }
             IssueGroup::Loader => self.resolve_loader(cx),
             IssueGroup::Requirements => unreachable!(),
             IssueGroup::Conflicts => self.resolve_conflicts(),
             IssueGroup::LoadOrder => self.resolve_load_order(),
-            IssueGroup::Duplicates | IssueGroup::LauncherData => {
-                self.warn("This category needs manual changes", cx);
-                return;
-            }
         };
         match result {
             Ok(0) => self.warn("Nothing could be resolved in this category", cx),
-            Ok(count) => self.message(format!("Resolved {count} issue(s)"), cx),
+            Ok(count) => {
+                self.message(format!("Resolved {}", counted(count, "issue", "issues")), cx)
+            }
             Err(error) => self.fail("Could not resolve the category", &error, cx),
         }
         cx.notify();
@@ -279,7 +276,7 @@ impl KnoxApp {
             }
             let needed = mismatches[0];
             let Some(profile_id) = self.session.active_profile.clone() else {
-                self.session.loader = needed;
+                self.session.set_loader(needed).map_err(|error| error.to_string())?;
                 self.refresh_detection();
                 if !self.detected_loaders.iter().any(|loader| loader.kind == needed) {
                     self.install_loader(needed, cx);
@@ -303,30 +300,6 @@ impl KnoxApp {
             return Err("The required loaders are already installed".to_owned());
         }
         Ok(started)
-    }
-
-    fn resolve_missing_mods(&mut self, cx: &mut Context<Self>) -> Result<usize, String> {
-        let mut workshop_ids = self
-            .session
-            .active_profile()
-            .map(|profile| profile.workshop_ids.clone())
-            .unwrap_or_default();
-        workshop_ids.sort();
-        workshop_ids.dedup();
-        let mut queued = 0;
-        for id in workshop_ids {
-            let installed = self.session.mods.iter().any(|item| item.workshop_matches(&id));
-            if installed {
-                continue;
-            }
-            self.start_workshop_download(id, cx);
-            queued += 1;
-        }
-        if queued == 0 {
-            Err("No Workshop downloads are available for the missing mods".to_owned())
-        } else {
-            Ok(queued)
-        }
     }
 
     fn resolve_load_order(&mut self) -> Result<usize, String> {

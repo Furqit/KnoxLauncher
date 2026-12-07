@@ -29,6 +29,51 @@ impl InstalledMod {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct WorkshopIndex {
+    by_mod: HashMap<String, u64>,
+    by_workshop: HashMap<u64, Vec<String>>,
+}
+
+impl WorkshopIndex {
+    #[must_use]
+    pub fn build(mods: &[InstalledMod], matched: &HashMap<String, u64>) -> Self {
+        let mut index = Self::default();
+        for item in mods {
+            let workshop = item.workshop_id.or_else(|| matched.get(&item.id).copied());
+            if let Some(workshop) = workshop {
+                index.by_mod.insert(item.id.clone(), workshop);
+                index.by_workshop.entry(workshop).or_default().push(item.id.clone());
+            }
+        }
+        index
+    }
+
+    #[must_use]
+    pub fn workshop_for(&self, mod_id: &str) -> Option<u64> {
+        self.by_mod.get(mod_id).copied()
+    }
+
+    #[must_use]
+    pub fn matches(&self, item: &InstalledMod, workshop_id: &str) -> bool {
+        self.workshop_for(&item.id).is_some_and(|id| id.to_string() == workshop_id)
+    }
+
+    #[must_use]
+    pub fn contains(&self, workshop_id: &str) -> bool {
+        workshop_id.parse::<u64>().ok().is_some_and(|id| self.by_workshop.contains_key(&id))
+    }
+
+    #[must_use]
+    pub fn mods_for(&self, workshop_id: &str) -> &[String] {
+        workshop_id
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| self.by_workshop.get(&id))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
 #[must_use]
 pub fn discover(install: &Install) -> Vec<InstalledMod> {
     let mut mods = Vec::new();
@@ -38,7 +83,11 @@ pub fn discover(install: &Install) -> Vec<InstalledMod> {
         }
     }
     mods.sort_by(|a, b| a.id.cmp(&b.id));
-    mods
+    crate::installer::dedupe(mods)
+}
+
+pub(crate) fn load(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
+    load_mod(root, workshop_id)
 }
 
 fn push_child_dirs(
@@ -63,7 +112,7 @@ fn mod_roots(install: &Install) -> Vec<(PathBuf, Option<u64>)> {
     let Some(steamapps) = crate::install::steamapps_root(&install.game_dir) else {
         return roots;
     };
-    let content = steamapps.join("workshop/content/108600");
+    let content = crate::steam::workshop_content(&steamapps);
     let Ok(items) = std::fs::read_dir(content) else {
         return roots;
     };

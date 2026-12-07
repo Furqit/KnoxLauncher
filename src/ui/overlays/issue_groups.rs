@@ -51,7 +51,7 @@ impl IssueGroup {
     }
 
     pub(super) fn resolvable(self) -> bool {
-        !matches!(self, Self::Duplicates | Self::LauncherData)
+        !matches!(self, Self::MissingMods | Self::Duplicates | Self::LauncherData)
     }
 
     pub(super) fn from_kind(kind: &IssueKind) -> Self {

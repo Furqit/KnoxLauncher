@@ -34,7 +34,7 @@ launcher and the `knox-steam` helper together.
 
 ## Requirements
 
-- Windows 10 version 1703 or newer, or a Linux desktop with Vulkan, fontconfig,
+- Windows 10 or newer, or a Linux desktop with Vulkan, fontconfig,
   xkbcommon, xkbcommon-x11 and Wayland or X11.
 - Project Zomboid from Steam, GOG or a manual folder.
 - Steam running for the Steamworks install path.

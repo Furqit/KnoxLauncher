@@ -1,6 +1,6 @@
 use super::*;
 
-const DESCRIPTION_IMAGE_WIDTH: f32 = 568.;
+const MAX_DESCRIPTION_IMAGE_WIDTH: f32 = 568.;
 use gpui_kit::{
     FontStyle, HighlightStyle, Hsla, InteractiveText, StrikethroughStyle, StyledText,
     UnderlineStyle,
@@ -773,14 +773,18 @@ fn render_block(
         Block::Image(url) => {
             let Some(path) = images.get(url) else {
                 return div()
-                    .w(px(DESCRIPTION_IMAGE_WIDTH))
+                    .w_full()
+                    .max_w(px(MAX_DESCRIPTION_IMAGE_WIDTH))
                     .h(px(140.))
                     .flex()
                     .items_center()
                     .justify_center()
+                    .gap_2()
                     .rounded(px(6.))
                     .bg(rgb(CARD_2))
-                    .child(spinner(format!("desc-image-{url}"), 18., MUTED));
+                    .text_color(rgb(MUTED))
+                    .child(icon(div(), 16.).child("image"))
+                    .child(sans(div(), 11.).child("Image not available"));
             };
             if url.contains("shields.io") {
                 return div().w_full().flex().justify_center().child(
@@ -790,9 +794,17 @@ fn render_block(
                         .object_fit(ObjectFit::Contain),
                 );
             }
-            div().w(px(DESCRIPTION_IMAGE_WIDTH)).rounded(px(6.)).overflow_hidden().child(
-                img(path.clone()).w(px(DESCRIPTION_IMAGE_WIDTH)).object_fit(ObjectFit::Contain),
-            )
+            div()
+                .w_full()
+                .max_w(px(MAX_DESCRIPTION_IMAGE_WIDTH))
+                .rounded(px(6.))
+                .overflow_hidden()
+                .child(
+                    img(path.clone())
+                        .w_full()
+                        .max_w(px(MAX_DESCRIPTION_IMAGE_WIDTH))
+                        .object_fit(ObjectFit::Contain),
+                )
         }
         Block::Rule => div().w_full().h(px(1.)).bg(rgb(RULE)).my_1(),
     }

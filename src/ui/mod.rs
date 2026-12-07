@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::activefile::ActiveList;
 use crate::app::Session;
-use crate::model::{Install, InstallSource, LoaderKind, Platform, TargetKind};
+use crate::model::{Install, InstallSource, LoaderKind, Platform};
 use crate::mods::InstalledMod;
 use crate::steamcmd;
 use crate::update;
@@ -154,11 +154,11 @@ impl ModSource {
         }
     }
 
-    fn keeps(self, item: &InstalledMod) -> bool {
+    fn keeps(self, item: &InstalledMod, index: &crate::mods::WorkshopIndex) -> bool {
         match self {
             Self::All => true,
-            Self::Workshop => item.workshop_id.is_some(),
-            Self::Local => item.workshop_id.is_none(),
+            Self::Workshop => index.workshop_for(&item.id).is_some(),
+            Self::Local => index.workshop_for(&item.id).is_none(),
         }
     }
 }
@@ -192,7 +192,7 @@ enum ModType {
 }
 
 impl ModType {
-    const ALL: [Self; 5] = [Self::Any, Self::Vanilla, Self::ZombieBuddy, Self::Avrix, Self::Leaf];
+    const ALL: [Self; 5] = [Self::Any, Self::Vanilla, Self::ZombieBuddy, Self::Leaf, Self::Avrix];
 
     fn label(self) -> &'static str {
         match self {
@@ -347,7 +347,6 @@ pub struct KnoxApp {
     mod_handles: std::collections::HashMap<String, FocusHandle>,
     detail: Option<String>,
     detail_disk: Option<(String, Option<u64>)>,
-    hovered: std::collections::HashSet<String>,
     workshop_link_hover: Option<(usize, std::ops::Range<usize>)>,
     menu_guard: Option<Instant>,
     blocked_dialog: bool,
@@ -385,16 +384,18 @@ pub struct KnoxApp {
     browse_search_seq: u64,
     browse_last_fetched: String,
     browse_generation: u64,
-    browse_previews: std::collections::HashSet<String>,
+    browse_previews: std::collections::HashMap<String, PathBuf>,
     browse_images: std::collections::HashMap<String, PathBuf>,
     browse_blocks: Vec<workshop_body::Block>,
     browse_detail_loading: Option<String>,
-    browse_installed: std::collections::HashSet<String>,
     browse_updates: std::collections::HashSet<String>,
     browse_input: Option<gpui_kit::Entity<InputState>>,
     browse_sub: Option<gpui_kit::Subscription>,
     browse_sort: workshop::Sort,
     browse_items: Vec<workshop::WorkshopItem>,
+    browse_focus: Option<String>,
+    browse_handles: std::collections::HashMap<String, FocusHandle>,
+    browse_visible: Vec<String>,
     browse_total: u64,
     browse_page: u32,
     browse_sort_open: bool,
@@ -419,7 +420,6 @@ pub struct KnoxApp {
     config_tab: ConfigTab,
     config_value_input: Option<gpui_kit::Entity<InputState>>,
     quickfix_open: bool,
-    focus_key: Option<&'static str>,
     return_focus: Option<FocusHandle>,
     steamcmd_path: Option<PathBuf>,
     steamcmd_installing: bool,
@@ -432,6 +432,7 @@ pub struct KnoxApp {
     mod_creators: std::collections::HashMap<String, String>,
     mod_workshop_details: std::collections::HashMap<String, workshop::WorkshopItem>,
     mod_matched: std::collections::HashMap<String, u64>,
+    workshop_index: crate::mods::WorkshopIndex,
     mod_images: std::collections::HashMap<String, PathBuf>,
     mod_matches_loaded: bool,
     mod_matches_checked: bool,
@@ -451,6 +452,11 @@ pub struct KnoxApp {
     update: UpdateUi,
     update_seq: u64,
     update_started: bool,
+    update_checked_at: u64,
+    loader_updates: Vec<crate::loader_update::LoaderUpdate>,
+    loader_updates_loading: bool,
+    loader_update_seq: u64,
+    loader_updates_checked_at: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -483,6 +489,7 @@ struct ConfigEdit {
 struct Confirm {
     title: String,
     body: String,
+    verb: String,
     kind: ConfirmKind,
     success: &'static str,
     failure: &'static str,

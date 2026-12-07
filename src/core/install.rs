@@ -17,7 +17,7 @@ impl DetectEnv {
     pub fn from_system() -> Self {
         let home = home_dir().unwrap_or_default();
         let platform = crate::platform::current();
-        let steam_roots = default_steam_roots(&home, platform);
+        let steam_roots = crate::steam::default_roots(&home, platform);
 
         Self { home, platform, steam_roots, manual: Vec::new(), cache_dir: None }
     }
@@ -25,69 +25,11 @@ impl DetectEnv {
     pub fn add_platform_roots(&mut self) {
         #[cfg(windows)]
         {
-            self.steam_roots.extend(windows_steam_roots());
+            self.steam_roots.extend(crate::steam::windows_roots());
             self.steam_roots.sort();
             self.steam_roots.dedup();
         }
     }
-}
-
-#[must_use]
-pub fn default_steam_roots(home: &Path, platform: Platform) -> Vec<PathBuf> {
-    match platform {
-        Platform::Windows => vec![
-            PathBuf::from(r"C:\Program Files (x86)\Steam"),
-            PathBuf::from(r"C:\Program Files\Steam"),
-        ],
-        Platform::Linux => {
-            let mut roots = vec![PathBuf::from("/opt/steam"), PathBuf::from("/steam")];
-            if !home.as_os_str().is_empty() {
-                roots.extend([
-                    home.join(".steam/steam"),
-                    home.join(".steam/root"),
-                    home.join(".local/share/Steam"),
-                    home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-                    home.join("Steam"),
-                ]);
-            }
-            roots
-        }
-    }
-}
-
-#[cfg(windows)]
-fn windows_steam_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    for (key, name) in [
-        (r"HKCU\Software\Valve\Steam", "SteamPath"),
-        (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
-        (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
-    ] {
-        if let Some(path) = registry_path(key, name) {
-            roots.push(path);
-        }
-    }
-    for key in ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432"] {
-        if let Ok(dir) = std::env::var(key) {
-            roots.push(PathBuf::from(dir).join("Steam"));
-        }
-    }
-    roots
-}
-
-#[cfg(windows)]
-fn registry_path(key: &str, name: &str) -> Option<PathBuf> {
-    let output =
-        std::process::Command::new("reg").args(["query", key, "/v", name]).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().find_map(|line| {
-        let (_, value) = line.split_once("REG_SZ")?;
-        let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
-    })
 }
 
 #[must_use]

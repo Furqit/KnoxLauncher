@@ -33,7 +33,6 @@ tempfile = "3"
 [features]
 default = []
 x11 = ["gpui-kit/x11"]
-dev-cli = []
 steam = ["dep:steamworks"]
 
 [[bin]]

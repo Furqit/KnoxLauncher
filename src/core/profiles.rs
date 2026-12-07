@@ -12,8 +12,6 @@ pub struct ModProfile {
     pub loader: LoaderKind,
     pub mods: Vec<String>,
     #[serde(default)]
-    pub workshop_ids: Vec<String>,
-    #[serde(default)]
     pub last_used: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -60,19 +58,12 @@ fn read_store(path: &std::path::Path) -> (ProfileStore, Option<String>) {
                 path.display(),
                 store.schema
             );
-            (ProfileStore::default(), Some(keep_backup(path, "newer", note)))
+            (ProfileStore::default(), Some(crate::store::keep_backup(path, "newer", note)))
         }
         Err(error) => {
             let note = format!("{} is damaged ({error})", path.display());
-            (ProfileStore::default(), Some(keep_backup(path, "corrupt", note)))
+            (ProfileStore::default(), Some(crate::store::keep_backup(path, "corrupt", note)))
         }
-    }
-}
-
-fn keep_backup(path: &std::path::Path, tag: &str, note: String) -> String {
-    match crate::store::backup_copy(path, tag) {
-        Ok(backup) => format!("{note}; a copy is at {}", backup.display()),
-        Err(error) => format!("{note}; could not save a copy: {error}"),
     }
 }
 
@@ -119,10 +110,20 @@ pub fn resolve_share(
     crate::core::share::resolve(shared, installed)
 }
 
+#[derive(serde::Deserialize)]
+struct ShareProfile {
+    name: String,
+    loader: LoaderKind,
+    #[serde(default)]
+    mods: Vec<String>,
+    #[serde(default)]
+    workshop_ids: Vec<String>,
+}
+
 pub fn decode_share(text: &str) -> io::Result<SharedProfile> {
     let text = text.trim();
     if text.starts_with('{') {
-        let mut profile: ModProfile = serde_json::from_str(text).map_err(io::Error::other)?;
+        let profile: ShareProfile = serde_json::from_str(text).map_err(io::Error::other)?;
         if let Some(bad) = profile.mods.iter().find(|id| !crate::core::share::valid_mod_id(id)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -137,9 +138,15 @@ pub fn decode_share(text: &str) -> io::Result<SharedProfile> {
                 format!("that profile contains an invalid Workshop id: {bad}"),
             ));
         }
-        profile.mods = crate::core::share::dedupe(profile.mods);
-        profile.workshop_ids = crate::core::share::dedupe(profile.workshop_ids);
-        return Ok(SharedProfile::from_profile(profile));
+        return Ok(SharedProfile {
+            name: profile.name,
+            loader: profile.loader,
+            workshop_ids: crate::core::share::dedupe(profile.workshop_ids),
+            mods: crate::core::share::dedupe(profile.mods),
+            order: None,
+            counts: Vec::new(),
+            hashes: Vec::new(),
+        });
     }
     crate::core::share::decode(text)
 }

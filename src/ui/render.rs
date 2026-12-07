@@ -19,10 +19,21 @@ impl Render for KnoxApp {
                     } else if this.session.report.issues.is_empty() {
                         "Ready".to_owned()
                     } else {
-                        let blocks = this.session.report.blocks();
-                        format!("{blocks} issues need attention")
+                        let issues = this.session.report.issues.len();
+                        format!("{} attention", counted(issues, "issue needs", "issues need"))
                     };
-                    this.install_missing_profile_loader(cx);
+                    if let Some(loader) = this.session.active_profile().map(|profile| profile.loader)
+                        && loader != LoaderKind::Vanilla
+                        && !this.session.loaders.iter().any(|found| found.kind == loader)
+                    {
+                        this.warn(
+                            format!(
+                                "This profile needs the {} loader. Install it from Loader files or the issue panel.",
+                                loader_label(loader)
+                            ),
+                            cx,
+                        );
+                    }
                     this.start_mod_matching(cx);
                     cx.notify();
                 },
@@ -49,8 +60,13 @@ impl Render for KnoxApp {
                     if this
                         .update(cx, |this, cx| {
                             if this.game_running != running || this.game_pid != pid {
+                                let stopped = this.game_running && !running;
                                 this.game_running = running;
                                 this.game_pid = pid;
+                                this.session.game_running = running;
+                                if stopped {
+                                    this.check_loader_updates(false, false, cx);
+                                }
                                 cx.notify();
                             }
                         })
@@ -129,43 +145,16 @@ impl Render for KnoxApp {
         {
             self.browse_open = None;
         }
-        let focus_key = if self.confirm.is_some() {
-            Some("confirm")
-        } else if detail_id.is_some() {
-            Some("detail")
-        } else if self.blocked_dialog {
-            Some("blocked")
-        } else if self.browse_open.is_some() {
-            Some("browse")
-        } else if self.quickfix_open {
-            Some("quickfix")
-        } else if self.profile_share.is_some() {
-            Some("profile-share")
-        } else if self.profile_dialog.is_some() {
-            Some("profile")
-        } else if self.config_edit.is_some() {
-            Some("config")
-        } else {
-            None
-        };
-        if focus_key != self.focus_key {
-            let was_open = self.focus_key.is_some();
-            self.focus_key = focus_key;
-            if focus_key.is_some() && !was_open && self.return_focus.is_none() {
-                self.return_focus = window.focused(cx);
-            } else if focus_key.is_none()
-                && was_open
-                && let Some(handle) = self.return_focus.take()
-            {
-                window.focus(&handle, cx);
-            }
-        }
         let overlay_key = if self.confirm.is_some() {
             Some("confirm".to_owned())
         } else if let Some(id) = &detail_id {
             Some(format!("detail:{id}"))
         } else if self.blocked_dialog {
             Some("blocked".to_owned())
+        } else if let Some(id) = &self.browse_open {
+            Some(format!("browse:{id}"))
+        } else if self.quickfix_open {
+            Some("quickfix".to_owned())
         } else if self.profile_share.is_some() {
             Some("profile-share".to_owned())
         } else if self.profile_dialog.is_some() {
@@ -173,17 +162,23 @@ impl Render for KnoxApp {
         } else if self.config_edit.is_some() {
             Some("config".to_owned())
         } else {
-            self.browse_open.as_ref().map(|id| format!("browse:{id}"))
+            None
         };
         if overlay_key != self.dialog_key {
+            let was_open = self.dialog_key.is_some();
             self.dialog_key = overlay_key.clone();
             if overlay_key.is_some() {
+                if !was_open && self.return_focus.is_none() {
+                    self.return_focus = window.focused(cx);
+                }
                 if self.dialog_focus.is_none() {
                     self.dialog_focus = Some(cx.focus_handle());
                 }
                 if let Some(handle) = self.dialog_focus.clone() {
                     window.focus(&handle, cx);
                 }
+            } else if let Some(handle) = self.return_focus.take() {
+                window.focus(&handle, cx);
             }
         }
 
@@ -231,42 +226,30 @@ impl Render for KnoxApp {
                     .flex_col()
                     .child(self.render_topbar(window, cx))
                     .children(update_banner)
-                    .child(
-                        div().id("page").flex_1().min_h_0().overflow_scroll().child(
-                            div()
+                    .child(div().id("page").flex_1().min_h_0().overflow_scroll().child(
+                        div().w_full().flex().justify_center().child({
+                            let page_max = px(PAGE_GRID_WIDTH);
+                            let page = div()
                                 .w_full()
+                                .max_w(page_max)
+                                .px_6()
+                                .py_6()
                                 .flex()
-                                .when(self.screen == Screen::Config, |el| el.justify_start())
-                                .when(self.screen != Screen::Config, |el| el.justify_center())
-                                .child({
-                                    let page_max =
-                                        if matches!(self.screen, Screen::Browse | Screen::Mods) {
-                                            px(1680.)
-                                        } else {
-                                            px(1360.)
-                                        };
-                                    let page = div()
-                                        .w_full()
-                                        .max_w(page_max)
-                                        .px_6()
-                                        .py_6()
-                                        .flex()
-                                        .flex_col()
-                                        .child(content);
-                                    if ANIMATE {
-                                        page.with_animation(
-                                            format!("page-{}", self.screen.label()),
-                                            Animation::new(Duration::from_millis(180))
-                                                .with_easing(ease_out_quint()),
-                                            |el, delta| el.opacity(delta),
-                                        )
-                                        .into_any_element()
-                                    } else {
-                                        page.into_any_element()
-                                    }
-                                }),
-                        ),
-                    )
+                                .flex_col()
+                                .child(content);
+                            if ANIMATE {
+                                page.with_animation(
+                                    format!("page-{}", self.screen.label()),
+                                    Animation::new(Duration::from_millis(180))
+                                        .with_easing(ease_out_quint()),
+                                    |el, delta| el.opacity(delta),
+                                )
+                                .into_any_element()
+                            } else {
+                                page.into_any_element()
+                            }
+                        }),
+                    ))
                     .child(self.render_status(cx)),
             );
         if self.menu_open() {

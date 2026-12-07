@@ -14,6 +14,24 @@ pub enum LoaderKind {
     Leaf,
 }
 
+impl LoaderKind {
+    pub const ALL: [Self; 4] = [Self::Vanilla, Self::ZombieBuddy, Self::Leaf, Self::Avrix];
+}
+
+impl std::str::FromStr for LoaderKind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "vanilla" => Ok(Self::Vanilla),
+            "zombiebuddy" => Ok(Self::ZombieBuddy),
+            "avrix" => Ok(Self::Avrix),
+            "leaf" => Ok(Self::Leaf),
+            _ => Err(format!("unknown loader {value:?}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum InstallSource {
     Steam { library: PathBuf },
@@ -30,17 +48,8 @@ pub struct Install {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum TargetKind {
-    Save { mode: String, name: String },
-    NewGame,
-    Server { name: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub path: PathBuf,
-    pub kind: TargetKind,
-    pub inherits_default: bool,
 }
 
 pub fn home_dir() -> Option<PathBuf> {

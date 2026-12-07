@@ -12,7 +12,11 @@ impl KnoxApp {
         close_detail: bool,
         cx: &mut Context<Self>,
     ) {
-        let mod_id = self.session.installed_id_for(&id).unwrap_or_else(|| id.clone());
+        let mod_id = self
+            .mod_for_workshop(&id)
+            .map(|item| item.id.clone())
+            .or_else(|| self.session.installed_id_for(&id))
+            .unwrap_or_else(|| id.clone());
         let shared = self.session.other_profile_uses(&mod_id);
         let (kind, body) = match local {
             Some(dir) => (
@@ -53,7 +57,11 @@ impl KnoxApp {
         }
         let count = items.len();
         let shared = items.iter().any(|(id, _)| {
-            let mod_id = self.session.installed_id_for(id).unwrap_or_else(|| id.clone());
+            let mod_id = self
+                .mod_for_workshop(id)
+                .map(|item| item.id.clone())
+                .or_else(|| self.session.installed_id_for(id))
+                .unwrap_or_else(|| id.clone());
             self.session.other_profile_uses(&mod_id)
         });
         let (body, success) = if shared {
@@ -66,7 +74,7 @@ impl KnoxApp {
         };
         self.open_confirm(
             ConfirmKind::Bulk { items },
-            &format!("{count} selected mods"),
+            &counted(count, "mod", "mods"),
             "Uninstall",
             body,
             success,
@@ -107,9 +115,15 @@ impl KnoxApp {
         cx: &mut Context<Self>,
     ) {
         self.dismiss_menus(cx);
+        let title = if matches!(kind, ConfirmKind::Bulk { .. }) {
+            format!("{verb} {name}?")
+        } else {
+            format!("{verb} \"{name}\"?")
+        };
         self.confirm = Some(Confirm {
-            title: format!("{verb} \"{name}\"?"),
+            title,
             body: body.to_owned(),
+            verb: verb.to_owned(),
             kind,
             success,
             failure,
@@ -173,77 +187,34 @@ impl KnoxApp {
             }),
             move |dialog| {
                 dialog
+                    .child(dialog_header(
+                        &title,
+                        None,
+                        "confirm-close",
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(div().p_6().child(sans(div(), 12.).text_color(rgb(MUTED)).child(body)))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_4()
-                            .pl_6()
-                            .pr_4()
-                            .py_4()
-                            .border_b_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                sans(div(), 18.)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child(title),
-                            )
-                            .child(close_button(
-                                "confirm-close",
+                        dialog_footer()
+                            .child(cancel_button(
+                                "confirm-cancel",
+                                "Cancel",
+                                "confirm-cancel".to_owned(),
                                 cx.listener(|this, _, _, cx| {
                                     this.confirm = None;
                                     cx.notify();
                                 }),
+                            ))
+                            .child(danger_button(
+                                "confirm-accept",
+                                &confirm.verb,
+                                cx.listener(|this, _, _, cx| {
+                                    this.accept_confirm(cx);
+                                }),
                             )),
-                    )
-                    .child(div().p_6().child(sans(div(), 12.).text_color(rgb(MUTED)).child(body)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .px_6()
-                            .py_3()
-                            .bg(rgb(SIDEBAR))
-                            .border_t_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                sans(div(), 11.)
-                                    .id("confirm-cancel")
-                                    .tag(|| "confirm-cancel".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(RULE))
-                                    .text_color(rgb(TEXT))
-                                    .hover(|el| el.bg(rgb(CARD_2)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.confirm = None;
-                                        cx.notify();
-                                    }))
-                                    .child("Cancel"),
-                            )
-                            .child(
-                                sans(div(), 11.)
-                                    .id("confirm-accept")
-                                    .tag(|| "confirm-accept".to_string())
-                                    .interactive()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(4.))
-                                    .bg(rgb(RUST_DIM))
-                                    .text_color(rgb(0xffdad7))
-                                    .hover(hover_dim)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.accept_confirm(cx);
-                                    }))
-                                    .child("Confirm"),
-                            ),
                     )
             },
         )

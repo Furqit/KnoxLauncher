@@ -194,16 +194,7 @@ pub(super) fn spinner(
     size: f32,
     color: u32,
 ) -> gpui_kit::AnyElement {
-    let glyph = gpui_kit::svg().data(SPINNER_SVG).size(px(size)).text_color(rgb(color));
-    if !ANIMATE {
-        return glyph.into_any_element();
-    }
-    glyph
-        .with_timed_transformation(gpui_kit::TimedTransformation::rotation(
-            Duration::from_millis(900),
-            gpui_kit::Transformation::default(),
-        ))
-        .into_any_element()
+    gpui_kit::svg().data(SPINNER_SVG).size(px(size)).text_color(rgb(color)).into_any_element()
 }
 
 pub(super) fn check_pop(

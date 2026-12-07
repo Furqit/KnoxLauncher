@@ -5,12 +5,13 @@ use std::process::Command;
 use std::time::Duration;
 
 use ed25519_dalek::{Signature, VerifyingKey};
-use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 pub const PUBLIC_KEY_HEX: &str = "cf3440044d876148a5e78af94e448a630b28dc6e0184eaa990899ba422c60531";
 const FALLBACK_REPO: &str = "Furqit/KnoxLauncher";
 const HELPER_FLAG: &str = "--knox-update-apply";
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+const MAX_UPDATE_LOG: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -428,6 +429,8 @@ pub fn download(update: &AvailableUpdate) -> Result<PathBuf, UpdateError> {
     let path = directory.join(format!("{stamp}-{name}"));
     let response = ureq::get(&update.manifest.url)
         .config()
+        .https_only(true)
+        .max_redirects(5)
         .timeout_global(Some(Duration::from_secs(900)))
         .build()
         .call()
@@ -642,21 +645,22 @@ fn staging_path(directory: &Path) -> PathBuf {
 fn fetch(url: &str, seconds: u64) -> Result<Vec<u8>, UpdateError> {
     let response = ureq::get(url)
         .config()
+        .https_only(true)
+        .max_redirects(5)
         .timeout_global(Some(Duration::from_secs(seconds)))
         .build()
         .call()
         .map_err(|source| UpdateError::Download { message: format!("{url}: {source}") })?;
     response
         .into_body()
+        .with_config()
+        .limit(MAX_MANIFEST_BYTES)
         .read_to_vec()
         .map_err(|source| UpdateError::Download { message: format!("{url}: {source}") })
 }
 
 fn hash_file(path: &Path) -> Option<String> {
-    let mut file = fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    io::copy(&mut file, &mut hasher).ok()?;
-    Some(hex::encode(hasher.finalize()))
+    crate::hash::sha256_file(path).ok()
 }
 
 fn verify_file(path: &Path, expected: &str) -> bool {
@@ -795,6 +799,9 @@ fn log_update(message: &str) {
         return;
     };
     let path = directory.join("update.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_UPDATE_LOG) {
+        let _ = std::fs::remove_file(&path);
+    }
     let mut options = fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]

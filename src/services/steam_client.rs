@@ -2,8 +2,6 @@ use std::sync::{Arc, Mutex};
 
 use steamworks::{Client, ItemState, PublishedFileId};
 
-pub const APP_ID: u32 = 108600;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Waiting,
@@ -21,7 +19,7 @@ pub struct SteamClient {
 
 impl SteamClient {
     pub fn init() -> Result<Self, String> {
-        Client::init_app(APP_ID)
+        Client::init_app(crate::steam::APP_ID)
             .map(|client| Self {
                 client,
                 phase: Arc::new(Mutex::new(None)),

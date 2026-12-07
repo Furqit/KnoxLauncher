@@ -143,7 +143,7 @@ fn proxy_in(dir: &Path) -> Option<PathBuf> {
 }
 
 fn detect_workshop(steamapps: &Path) -> Vec<DetectedLoader> {
-    let content = steamapps.join("workshop/content/108600");
+    let content = crate::steam::workshop_content(steamapps);
     let Ok(entries) = std::fs::read_dir(content) else {
         return Vec::new();
     };
@@ -317,8 +317,21 @@ pub fn install_downloaded_files(
     if matches!(kind, LoaderKind::Vanilla | LoaderKind::Leaf) {
         return Ok(Vec::new());
     }
-    if detect(install).iter().any(|found| found.kind == kind) {
-        return Ok(Vec::new());
+    let existing = detect(install).into_iter().find(|found| found.kind == kind);
+    let backup_dir = install.cache_dir.join("loader-backup").join(format!("{kind:?}"));
+    let mut backup = None;
+    if let Some(found) = &existing {
+        if backup_dir.exists() {
+            let _ = std::fs::remove_dir_all(&backup_dir);
+        }
+        std::fs::create_dir_all(&backup_dir)?;
+        let name = found
+            .path
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("loader file has no name"))?;
+        let path = backup_dir.join(name);
+        std::fs::copy(&found.path, &path)?;
+        backup = Some((path, found.path.clone()));
     }
     let mut written = Vec::new();
     for from in downloaded_loader_jars(kind, source) {
@@ -333,6 +346,32 @@ pub fn install_downloaded_files(
         let bytes = std::fs::read(&from)?;
         crate::store::atomic_write(&destination, &bytes)?;
         written.push(destination);
+    }
+    if kind == LoaderKind::Avrix
+        && let Ok(entries) = std::fs::read_dir(&install.game_dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("Avrix-Loader")
+                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
+                && !written.iter().any(|written| written == &path)
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    if !written.is_empty() && !detect(install).iter().any(|found| found.kind == kind) {
+        for path in &written {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some((backup, original)) = backup {
+            let _ = std::fs::copy(&backup, &original);
+        }
+        return Err(std::io::Error::other(format!(
+            "the {kind:?} loader was not detected after copying"
+        )));
     }
     Ok(written)
 }

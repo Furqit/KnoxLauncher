@@ -1,7 +1,7 @@
 use super::super::*;
 
 impl KnoxApp {
-    pub(in crate::ui) fn render_topbar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn render_topbar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let blocks = self.session.report.blocks();
         let subtitle = match self.screen {
             Screen::Setup => "First launch setup",
@@ -61,33 +61,23 @@ impl KnoxApp {
                     .py_2()
                     .h(px(42.))
                     .rounded(px(6.))
-                    .bg(hover_color(
-                        "top-rescan",
-                        self.hovered.contains("top-rescan"),
-                        CARD,
-                        HOVER,
-                        window,
-                        cx,
-                    ))
+                    .bg(rgb(CARD))
                     .border_1()
                     .border_color(rgb(RULE))
                     .text_color(rgb(TEXT))
-                    .on_hover(cx.listener(|this, hovered, _, cx| {
-                        if *hovered {
-                            this.hovered.insert("top-rescan".to_owned());
-                        } else {
-                            this.hovered.remove("top-rescan");
-                        }
-                        cx.notify();
-                    }))
+                    .hover(|el| el.bg(rgb(HOVER)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rediscover(
                             |this, cx| {
                                 if this.session.install.is_some() {
                                     this.message(
                                         format!(
-                                            "Rescan found {} install(s)",
-                                            this.session.installs.len()
+                                            "Rescan found {}",
+                                            counted(
+                                                this.session.installs.len(),
+                                                "install",
+                                                "installs"
+                                            )
                                         ),
                                         cx,
                                     );
@@ -126,14 +116,6 @@ impl KnoxApp {
                 .border_color(rgba(0x781624aa))
                 .text_color(rgb(TEXT))
                 .hover(|el| el.bg(rgba(0x78162422)))
-                .on_hover(cx.listener(|this, hovered, _, cx| {
-                    if *hovered {
-                        this.hovered.insert("top-fix".to_owned());
-                    } else {
-                        this.hovered.remove("top-fix");
-                    }
-                    cx.notify();
-                }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if !this.menu_toggle_allowed() {
                         return;

@@ -175,7 +175,7 @@ impl KnoxApp {
         let mut bytecode = div().flex().flex_wrap().gap_1();
         for value in jar {
             let label = match value {
-                None => "All mods",
+                None => "All",
                 Some(false) => "Lua only",
                 Some(true) => "Includes .jar",
             };
@@ -235,51 +235,26 @@ impl KnoxApp {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(RULE))
-                .child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!(
-                    "{} filter{}",
-                    active,
-                    if active == 1 { "" } else { "s" }
-                )))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            sans(div(), 10.)
-                                .id("mods-reset-filters")
-                                .tag(|| "mods-reset-filters".to_string())
-                                .interactive()
-                                .text_color(rgb(ACCENT))
-                                .hover(hover_text)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Some(input) = this.mod_input.as_ref() {
-                                        input.update(cx, |state, cx| {
-                                            state.set_value("", window, cx);
-                                        });
-                                    }
-                                    this.mod_pending = Some(ModFilters::default());
-                                    this.apply_mod_filters(cx);
-                                }))
-                                .child("Reset filters"),
-                        )
-                        .child(
-                            sans(div(), 10.)
-                                .id("mods-apply-filters")
-                                .tag(|| "mods-apply-filters".to_string())
-                                .interactive()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.))
-                                .bg(rgb(BLUE))
-                                .text_color(rgb(INK))
-                                .hover(hover_dim)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.apply_mod_filters(cx);
-                                }))
-                                .child("Apply"),
-                        ),
-                ),
+                    mono(div(), 9.)
+                        .text_color(rgb(MUTED))
+                        .child(counted(active, "filter", "filters")),
+                )
+                .child(div().flex().items_center().gap_2().child(self.filter_footer(
+                    "mods-reset-filters",
+                    "mods-apply-filters",
+                    cx,
+                    |this, window, cx| {
+                        if let Some(input) = this.mod_input.as_ref() {
+                            input.update(cx, |state, cx| {
+                                state.set_value("", window, cx);
+                            });
+                        }
+                        this.mod_pending = Some(ModFilters::default());
+                        this.apply_mod_filters(cx);
+                    },
+                    |this, cx| this.apply_mod_filters(cx),
+                ))),
         )
     }
 

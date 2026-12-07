@@ -90,6 +90,13 @@ pub fn backup_copy(path: &Path, tag: &str) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+pub fn keep_backup(path: &Path, tag: &str, note: String) -> String {
+    match backup_copy(path, tag) {
+        Ok(backup) => format!("{note}; a copy is at {}", backup.display()),
+        Err(error) => format!("{note}; could not save a copy: {error}"),
+    }
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(directory_of(path))?;
     for attempt in 0..8 {
@@ -106,22 +113,6 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return result;
     }
     Err(io::Error::other("cannot create a unique temporary file"))
-}
-
-#[must_use]
-pub fn recovery_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_else(|| OsStr::new("knox-list")).to_os_string();
-    name.push(".knox-recover");
-    directory_of(path).join(name)
-}
-
-pub fn keep_recovery(path: &Path) -> io::Result<()> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    atomic_write(&recovery_path(path), &bytes)
 }
 
 pub fn write_guarded(path: &Path, bytes: &[u8], game_running: bool) -> Result<(), WriteError> {

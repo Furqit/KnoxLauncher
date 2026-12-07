@@ -272,9 +272,12 @@ impl KnoxApp {
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(rgb(TEXT))
                                                     .child(format!(
-                                                        "Launch blocked: {} issue{} need attention",
-                                                        live,
-                                                        if live == 1 { "" } else { "s" }
+                                                        "Launch blocked: {} attention",
+                                                        counted(
+                                                            live,
+                                                            "issue needs",
+                                                            "issues need"
+                                                        )
                                                     )),
                                             )
                                             .child(
@@ -586,7 +589,8 @@ impl KnoxApp {
                                         this.blocked_dialog = false;
                                         this.message(
                                             format!(
-                                                "Switched to Vanilla and disabled {removed} mod(s)"
+                                                "Switched to Vanilla and disabled {}",
+                                                counted(removed, "mod", "mods")
                                             ),
                                             cx,
                                         );

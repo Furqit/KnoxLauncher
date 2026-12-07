@@ -13,6 +13,8 @@ impl KnoxApp {
         let mut button = div()
             .id(id)
             .tag(move || tag.clone())
+            .role(gpui_kit::Role::Button)
+            .aria_label("Filters")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .interactive()
             .flex()
@@ -51,23 +53,44 @@ impl KnoxApp {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        let label_id = format!("{id}-{}", label);
-        let key = format!("text:{id}:{label}");
+        let tag = format!("text:{id}:{label}");
+        cancel_button(id, label, tag, cx.listener(move |this, _, _, cx| action(this, cx)))
+    }
+
+    pub(in crate::ui) fn filter_footer(
+        &self,
+        reset_id: &'static str,
+        apply_id: &'static str,
+        cx: &mut Context<Self>,
+        reset: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        apply: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let tag = reset_id.to_owned();
         div()
-            .id((id.into(), label_id))
-            .tag(move || key)
-            .role(gpui_kit::Role::Button)
-            .aria_label(label)
-            .interactive()
+            .flex()
+            .items_center()
+            .justify_between()
             .px_4()
-            .py_1()
-            .rounded(px(4.))
-            .border_1()
+            .py_2()
+            .border_t_1()
             .border_color(rgb(RULE))
-            .text_color(rgb(MUTED))
-            .hover(hover_surface_text)
-            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
-            .child(sans(div(), 11.).child(label))
+            .child(
+                sans(div(), 10.)
+                    .id(reset_id)
+                    .tag(move || tag.clone())
+                    .role(gpui_kit::Role::Button)
+                    .aria_label("Reset filters")
+                    .interactive()
+                    .text_color(rgb(ACCENT))
+                    .hover(hover_text)
+                    .on_click(cx.listener(move |this, _, window, cx| reset(this, window, cx)))
+                    .child("Reset filters"),
+            )
+            .child(primary_button(
+                apply_id,
+                "Apply",
+                cx.listener(move |this, _, _, cx| apply(this, cx)),
+            ))
     }
 
     pub(in crate::ui) fn render_status(&self, cx: &mut Context<Self>) -> Div {
@@ -85,15 +108,9 @@ impl KnoxApp {
         } else if self.screen == Screen::Browse && self.download.is_some() {
             "Workshop connected".to_owned()
         } else if self.screen == Screen::Profiles {
-            format!(
-                "{} profile{} saved",
-                self.session.profiles.len(),
-                if self.session.profiles.len() == 1 { "" } else { "s" }
-            )
+            format!("{} saved", counted(self.session.profiles.len(), "profile", "profiles"))
         } else {
-            let editing = self.session.target.as_ref().and_then(|target| {
-                matches!(&target.kind, TargetKind::NewGame).then_some("Editing: New game default")
-            });
+            let editing = self.session.target.as_ref().map(|_| "Editing: New game default");
             match editing {
                 Some(editing) => format!(
                     "{editing} \u{00b7} {} \u{00b7} {} / {} enabled",
@@ -319,22 +336,26 @@ impl KnoxApp {
         if local.is_none() && !crate::model::is_workshop_id(id) {
             return Err("invalid Workshop item id".to_owned());
         }
-        if crate::store::game_running() {
+        if self.session.game_running {
             return Err("close Project Zomboid before uninstalling mods".to_owned());
         }
-        let mod_id = self.session.installed_id_for(id).unwrap_or_else(|| id.to_owned());
+        let mod_id = self
+            .mod_for_workshop(id)
+            .map(|item| item.id.clone())
+            .or_else(|| self.session.installed_id_for(id))
+            .unwrap_or_else(|| id.to_owned());
         if self.session.other_profile_uses(&mod_id) {
             self.session.forget_mod(&mod_id).map_err(|error| error.to_string())?;
             self.refresh_session_caches();
             return Ok(());
         }
-        let reload = if local.is_none() && self.steam_install_ready() {
+        let mut reload = if local.is_none() && self.steam_install_ready() {
             let lib_dir =
                 self.session.install.as_ref().and_then(crate::steam_bridge::native_lib_dir);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             crate::steam_bridge::uninstall(id, lib_dir.as_deref(), &cancel)?;
             if let Some(library) = self.session.workshop_library() {
-                let path = library.join("steamapps/workshop/content/108600").join(id);
+                let path = crate::steam::workshop_item(&library.join("steamapps"), id);
                 let _ = std::fs::remove_dir_all(path);
             }
             self.session.forget_mod_everywhere(&mod_id).map_err(|error| error.to_string())?;
@@ -347,6 +368,13 @@ impl KnoxApp {
             self.session.remove_workshop_item(id).map_err(|error| error.to_string())?;
             false
         };
+        if let Some(install) = self.session.install.clone()
+            && crate::installer::remove_cache_copies(&install, &mod_id)
+                .map_err(|error| error.to_string())?
+                > 0
+        {
+            reload = true;
+        }
         if reload {
             self.session.reload().map_err(|error| error.to_string())?;
         }
@@ -475,6 +503,10 @@ impl KnoxApp {
         if self.browse_open.is_some() {
             self.browse_open = None;
             cx.notify();
+            return;
+        }
+        if !self.mod_selected.is_empty() {
+            self.clear_mod_selection(cx);
         }
     }
 }

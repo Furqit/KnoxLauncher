@@ -177,6 +177,7 @@ impl KnoxApp {
             return false;
         };
         let path = crate::config::game_path(&cache);
+        let game_running = self.session.game_running;
         let mut game = match crate::config::GameSettings::load(&path) {
             Ok(game) => game,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -188,7 +189,9 @@ impl KnoxApp {
                 return false;
             }
         };
-        if let Err(error) = game.set_keys(changes).and_then(|()| game.save()) {
+        if let Err(error) =
+            game.set_keys(changes).and_then(|()| game.save_with_game_running(game_running))
+        {
             self.fail("Could not save options.ini", &error, cx);
             return false;
         }

@@ -65,6 +65,11 @@ pub fn open_url(platform: Platform, url: &str) -> CommandSpec {
     }
 }
 
+pub fn open_url_now(url: &str) {
+    let spec = open_url(crate::platform::current(), url);
+    let _ = spec.spawn();
+}
+
 #[cfg(windows)]
 #[must_use]
 pub fn game_pid() -> Option<u32> {

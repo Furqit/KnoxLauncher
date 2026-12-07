@@ -140,13 +140,22 @@ impl KnoxApp {
                     if queued == 0 || (self.download.is_none() && self.download_queue.is_empty()) {
                         self.resolve_profile_download(cx);
                     } else {
-                        self.message(format!("Imported {name}; downloading {queued} mod(s)"), cx);
+                        self.message(
+                            format!(
+                                "Imported {name}; downloading {}",
+                                counted(queued, "mod", "mods")
+                            ),
+                            cx,
+                        );
                     }
                 } else if let Err(error) = self.session.activate_profile(&id) {
                     self.fail("Could not activate the imported profile", &error, cx);
                 } else if queued > 0 {
                     self.install_missing_profile_loader(cx);
-                    self.message(format!("Imported {name}; downloading {queued} mod(s)"), cx);
+                    self.message(
+                        format!("Imported {name}; downloading {}", counted(queued, "mod", "mods")),
+                        cx,
+                    );
                 } else {
                     self.install_missing_profile_loader(cx);
                     self.message(format!("Imported {name}"), cx);
@@ -192,7 +201,7 @@ impl KnoxApp {
         }
         let mut missing = Vec::new();
         for id in &workshop_ids {
-            let installed = self.session.mods.iter().any(|item| item.workshop_matches(id));
+            let installed = self.workshop_installed(id);
             if !installed {
                 missing.push(id.clone());
             }
@@ -208,9 +217,7 @@ impl KnoxApp {
         }
         match crate::profiles::resolve_share(&download.share, &self.session.mods) {
             Ok(mods) => {
-                if let Err(error) =
-                    self.session.apply_shared_profile(&download.profile_id, mods, workshop_ids)
-                {
+                if let Err(error) = self.session.apply_shared_profile(&download.profile_id, mods) {
                     self.clear_profile_download();
                     self.fail("Could not finish the profile import", &error, cx);
                     return;
@@ -239,7 +246,7 @@ impl KnoxApp {
         candidates.dedup();
         let mut queued = 0;
         for id in candidates {
-            let installed = self.session.mods.iter().any(|entry| entry.workshop_matches(&id));
+            let installed = self.workshop_installed(&id);
             if installed {
                 continue;
             }
@@ -310,63 +317,28 @@ impl KnoxApp {
             body
         };
 
-        let mut footer = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .bg(rgb(SIDEBAR))
-            .border_t_1()
-            .border_color(rgb(RULE))
-            .child(
-                sans(div(), 11.)
-                    .id("profile-share-cancel")
-                    .tag(|| "profile-share-cancel".to_string())
-                    .interactive()
-                    .px_4()
-                    .py_1()
-                    .rounded(px(4.))
-                    .text_color(rgb(MUTED))
-                    .hover(hover_surface)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_profile_share(cx)))
-                    .child("Cancel"),
-            );
+        let mut footer = dialog_footer().child(cancel_button(
+            "profile-share-cancel",
+            "Cancel",
+            "profile-share-cancel".to_owned(),
+            cx.listener(|this, _, _, cx| this.close_profile_share(cx)),
+        ));
         if importing {
-            footer = footer.child(
-                sans(div(), 11.)
-                    .id("profile-share-import")
-                    .tag(|| "profile-share-import".to_string())
-                    .interactive()
-                    .px_4()
-                    .py_1()
-                    .rounded(px(4.))
-                    .bg(rgb(BLUE))
-                    .text_color(rgb(INK))
-                    .hover(hover_dim)
-                    .on_click(cx.listener(|this, _, _, cx| this.commit_profile_import(cx)))
-                    .child("Import and download"),
-            );
+            footer = footer.child(primary_button(
+                "profile-share-import",
+                "Import and download",
+                cx.listener(|this, _, _, cx| this.commit_profile_import(cx)),
+            ));
         } else {
             let code = share.text.clone();
-            footer = footer.child(
-                sans(div(), 11.)
-                    .id("profile-share-copy")
-                    .tag(|| "profile-share-copy".to_string())
-                    .interactive()
-                    .px_4()
-                    .py_1()
-                    .rounded(px(4.))
-                    .bg(rgb(BLUE))
-                    .text_color(rgb(INK))
-                    .hover(hover_dim)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                        this.message("Share code copied", cx);
-                    }))
-                    .child("Copy code"),
-            );
+            footer = footer.child(primary_button(
+                "profile-share-copy",
+                "Copy code",
+                cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                    this.message("Share code copied", cx);
+                }),
+            ));
         }
 
         let focus = self.dialog_focus.clone().unwrap_or_else(|| cx.focus_handle());
@@ -378,37 +350,14 @@ impl KnoxApp {
             cx.listener(|this, _, _, cx| this.close_profile_share(cx)),
             move |dialog| {
                 dialog
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .pl_6()
-                            .pr_4()
-                            .py_4()
-                            .border_b_1()
-                            .border_color(rgb(RULE))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        sans(div(), 18.)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT))
-                                            .child(title),
-                                    )
-                                    .child(close_button(
-                                        "profile-share-close",
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_profile_share(cx);
-                                        }),
-                                    )),
-                            )
-                            .child(sans(div(), 11.).text_color(rgb(MUTED)).child(hint)),
-                    )
+                    .child(dialog_header(
+                        &title,
+                        Some(hint),
+                        "profile-share-close",
+                        cx.listener(|this, _, _, cx| {
+                            this.close_profile_share(cx);
+                        }),
+                    ))
                     .child(div().p_6().child(body))
                     .child(footer)
             },

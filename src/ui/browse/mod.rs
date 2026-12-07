@@ -36,7 +36,11 @@ impl KnoxApp {
             .child(self.page_button("Next", next, enabled && can_next, cx))
     }
 
-    pub(in crate::ui) fn render_browse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(in crate::ui) fn render_browse(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let field = search_field(self.browse_input.as_ref(), None);
 
         let filters_on = self.browse_filters.active_count();
@@ -100,16 +104,20 @@ impl KnoxApp {
                 .gap_3()
                 .child(div().flex().items_center().gap_3().child(
                     sans(div(), 11.).text_color(rgb(MUTED)).child(format!(
-                            "{}, {} results",
+                            "{}, {}",
                             BROWSE_SORTS
                                 .iter()
                                 .find(|(sort, _)| *sort == self.browse_sort)
                                 .map_or("Top rated", |(_, label)| *label),
-                            if self.browse_total > 0 {
-                                self.browse_total.to_string()
-                            } else {
-                                self.browse_items.len().to_string()
-                            }
+                            counted(
+                                if self.browse_total > 0 {
+                                    self.browse_total as usize
+                                } else {
+                                    self.browse_items.len()
+                                },
+                                "result",
+                                "results"
+                            )
                         )),
                 ))
                 .child(if paging {
@@ -132,21 +140,31 @@ impl KnoxApp {
         let items: Vec<&workshop::WorkshopItem> =
             self.browse_items.iter().filter(|item| self.browse_keeps(item)).collect();
 
+        let visible: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+        self.browse_visible.clone_from(&visible);
+        if self.browse_focus.as_deref().is_none_or(|id| !visible.iter().any(|entry| entry == id)) {
+            self.browse_focus = visible.first().cloned();
+        }
+        for id in &visible {
+            if !self.browse_handles.contains_key(id) {
+                self.browse_handles.insert(id.clone(), cx.focus_handle());
+            }
+        }
+
         if items.is_empty() {
             let filtered = self.browse_filters.active_count() > 0;
-            let mut empty = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_6()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(RULE))
-                .child(sans(div(), 13.).text_color(rgb(TEXT)).child(if filtered {
+            let mut empty = empty_state(
+                if filtered {
                     "No mods match these filters."
                 } else {
                     "No results yet. Search for a mod."
-                }));
+                },
+                if filtered {
+                    "Reset the filters or change the search."
+                } else {
+                    "Results are cached, so the last search opens instantly next time."
+                },
+            );
             if filtered {
                 empty = empty.child(
                     sans(div(), 11.)
@@ -163,7 +181,7 @@ impl KnoxApp {
         } else {
             let mut grid = div().grid().grid_cols(grid_columns(window)).gap_4();
             for &item in &items {
-                let installed = self.browse_installed.contains(&item.id);
+                let installed = self.workshop_installed(&item.id);
                 let has_update = installed && self.browse_updates.contains(&item.id);
                 let downloading = self
                     .download
@@ -171,11 +189,9 @@ impl KnoxApp {
                     .filter(|download| download.id == item.id)
                     .map(|download| percent(download.done, download.total));
                 let id = item.id.clone();
-                let preview = if self.browse_previews.contains(&item.id) {
-                    workshop::display_thumbnail(&item.id)
-                } else {
-                    None
-                };
+                let tabbable = self.browse_focus.as_deref() == Some(item.id.as_str());
+                let focus = self.browse_handles.get(&item.id).cloned().expect("browse card focus");
+                let preview = self.browse_previews.get(&item.id).cloned();
                 let display_title = workshop::display_title(item);
                 let display_creator = workshop::display_creator(item);
                 let mut cover = card_cover(preview, &display_title, 34., 0x78162488);
@@ -192,17 +208,8 @@ impl KnoxApp {
                     None
                 };
                 if let Some((label, bg, fg)) = status {
-                    cover = cover.child(
-                        div()
-                            .absolute()
-                            .top_2()
-                            .right_2()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.))
-                            .bg(rgb(bg))
-                            .child(mono(div(), 9.).text_color(rgb(fg)).child(label)),
-                    );
+                    cover =
+                        cover.child(div().absolute().top_2().right_2().child(badge(label, fg, bg)));
                 }
                 if item.subscriptions > 0 {
                     cover = cover.child(
@@ -217,7 +224,7 @@ impl KnoxApp {
                             .child(mono(div(), 9.).text_color(rgb(TEXT)).child(format!(
                                 "{} subscriber{}",
                                 compact(item.subscriptions),
-                                if item.subscriptions == 1 { "" } else { "s" }
+                                plural(item.subscriptions)
                             ))),
                     );
                 }
@@ -237,8 +244,44 @@ impl KnoxApp {
                         .role(gpui_kit::Role::Button)
                         .aria_label(display_title.clone())
                         .aria_description(if installed { "Installed" } else { "Not installed" })
+                        .track_focus(&focus)
                         .interactive()
+                        .tab_stop(tabbable)
+                        .on_key_down(cx.listener({
+                            let key_id = item.id.clone();
+                            move |this, event: &KeyDownEvent, window, cx| {
+                                let key = event.keystroke.key.as_str();
+                                if !matches!(key, "left" | "right" | "up" | "down") {
+                                    return;
+                                }
+                                let Some(current) =
+                                    this.browse_visible.iter().position(|entry| entry == &key_id)
+                                else {
+                                    return;
+                                };
+                                let len = this.browse_visible.len();
+                                let step = grid_columns(window) as usize;
+                                let next = match key {
+                                    "left" => current.checked_sub(1),
+                                    "right" => (current + 1 < len).then_some(current + 1),
+                                    "up" => current.checked_sub(step),
+                                    "down" => (current + step < len).then_some(current + step),
+                                    _ => None,
+                                };
+                                let Some(next) = next else {
+                                    return;
+                                };
+                                let target = this.browse_visible[next].clone();
+                                this.browse_focus = Some(target.clone());
+                                if let Some(handle) = this.browse_handles.get(&target) {
+                                    window.focus(handle, cx);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.browse_focus = Some(id.clone());
                             this.open_workshop_item(id.clone(), cx);
                         }))
                         .flex()
@@ -292,6 +335,8 @@ impl KnoxApp {
                                             let key = format!("browse-update:{remove_id}");
                                             move || key
                                         })
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Update mod")
                                         .interactive()
                                         .px_3()
                                         .py_1()
@@ -324,6 +369,8 @@ impl KnoxApp {
                                             let key = format!("browse-remove:{remove_id}");
                                             move || key
                                         })
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Uninstall mod")
                                         .interactive()
                                         .px_2()
                                         .py_1()
@@ -352,6 +399,8 @@ impl KnoxApp {
                                             let key = format!("browse-install:{downloading_id}");
                                             move || key
                                         })
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label("Install mod")
                                         .interactive()
                                         .px_3()
                                         .py_1()

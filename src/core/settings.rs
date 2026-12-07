@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_dir: Option<PathBuf>,
@@ -16,6 +16,28 @@ pub struct Settings {
     pub debug: bool,
     pub setup_done: bool,
     pub minimize_on_launch: bool,
+    #[serde(default = "keep_loaders_default")]
+    pub keep_loaders_updated: bool,
+}
+
+fn keep_loaders_default() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            game_dir: None,
+            cache_dir: None,
+            steamcmd: None,
+            jvm_heap: None,
+            launch_args: None,
+            debug: false,
+            setup_done: false,
+            minimize_on_launch: false,
+            keep_loaders_updated: true,
+        }
+    }
 }
 
 impl Settings {
@@ -58,15 +80,8 @@ fn read_settings(path: &Path) -> (Settings, Option<String>) {
         Ok(settings) => (settings, None),
         Err(error) => {
             let note = format!("{} is damaged ({error})", path.display());
-            (Settings::default(), Some(keep_backup(path, "corrupt", note)))
+            (Settings::default(), Some(crate::store::keep_backup(path, "corrupt", note)))
         }
-    }
-}
-
-fn keep_backup(path: &Path, tag: &str, note: String) -> String {
-    match crate::store::backup_copy(path, tag) {
-        Ok(backup) => format!("{note}; a copy is at {}", backup.display()),
-        Err(error) => format!("{note}; could not save a copy: {error}"),
     }
 }
 

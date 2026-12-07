@@ -19,41 +19,6 @@ pub fn available() -> bool {
 }
 
 #[must_use]
-pub fn running() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let Some(home) = crate::model::home_dir() else {
-            return false;
-        };
-        let pid_files = [
-            home.join(".steam/steam.pid"),
-            home.join(".steam/root/steam.pid"),
-            home.join(".local/share/Steam/steam.pid"),
-            home.join(".var/app/com.valvesoftware.Steam/.steam/steam.pid"),
-        ];
-        pid_files.into_iter().any(|path| {
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|text| text.trim().parse::<u32>().ok())
-                .is_some_and(|pid| Path::new("/proc").join(pid.to_string()).exists())
-        })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        crate::platform::hidden_command("tasklist")
-            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
-            .output()
-            .is_ok_and(|output| {
-                String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("steam.exe")
-            })
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        false
-    }
-}
-
-#[must_use]
 pub fn native_lib_dir(install: &Install) -> Option<PathBuf> {
     let candidates = match install.platform {
         Platform::Linux => vec![
