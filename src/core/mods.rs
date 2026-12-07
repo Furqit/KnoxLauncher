@@ -29,10 +29,18 @@ impl InstalledMod {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchSource {
+    Direct,
+    Title,
+    Manual,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct WorkshopIndex {
     by_mod: HashMap<String, u64>,
     by_workshop: HashMap<u64, Vec<String>>,
+    by_source: HashMap<String, MatchSource>,
 }
 
 impl WorkshopIndex {
@@ -40,11 +48,16 @@ impl WorkshopIndex {
     pub fn build(mods: &[InstalledMod], matched: &HashMap<String, u64>) -> Self {
         let mut index = Self::default();
         for item in mods {
-            let workshop = item.workshop_id.or_else(|| matched.get(&item.id).copied());
-            if let Some(workshop) = workshop {
-                index.by_mod.insert(item.id.clone(), workshop);
-                index.by_workshop.entry(workshop).or_default().push(item.id.clone());
-            }
+            let (workshop, source) = if let Some(workshop) = item.workshop_id {
+                (workshop, MatchSource::Direct)
+            } else if let Some(workshop) = matched.get(&item.id).copied() {
+                (workshop, MatchSource::Title)
+            } else {
+                continue;
+            };
+            index.by_mod.insert(item.id.clone(), workshop);
+            index.by_source.insert(item.id.clone(), source);
+            index.by_workshop.entry(workshop).or_default().push(item.id.clone());
         }
         index
     }
@@ -52,6 +65,11 @@ impl WorkshopIndex {
     #[must_use]
     pub fn workshop_for(&self, mod_id: &str) -> Option<u64> {
         self.by_mod.get(mod_id).copied()
+    }
+
+    #[must_use]
+    pub fn source_for(&self, mod_id: &str) -> Option<MatchSource> {
+        self.by_source.get(mod_id).copied()
     }
 
     #[must_use]
@@ -313,6 +331,11 @@ fn load_mod(root: &Path, workshop_id: Option<u64>) -> Option<InstalledMod> {
         fields.extend(parse_info(&text));
     }
     let id = optional_field(&fields, "id")?;
+    let workshop_id = workshop_id.or_else(|| {
+        std::fs::read_to_string(root.join(".knox-workshop-id"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+    });
     let plugins = jar_plugins(&fields);
     let jars = collect_jars(
         root,

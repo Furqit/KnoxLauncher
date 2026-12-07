@@ -16,6 +16,19 @@ impl KnoxApp {
         self.workshop_index.contains(workshop_id)
     }
 
+    pub(in crate::ui) fn unlink_workshop_match(&mut self, mod_id: &str, cx: &mut Context<Self>) {
+        if self.mod_matched.remove(mod_id).is_none() {
+            return;
+        }
+        workshop::save_mod_matches(&self.mod_matched);
+        self.mod_updates_checked = false;
+        self.mod_updates_failed = false;
+        self.refresh_mod_caches();
+        self.refresh_mod_updates(cx);
+        self.message("Workshop match removed", cx);
+        cx.notify();
+    }
+
     pub(in crate::ui) fn start_mod_matching(&mut self, cx: &mut Context<Self>) {
         if self.mod_matches_checked {
             return;
@@ -90,6 +103,12 @@ impl KnoxApp {
             .session
             .mods
             .iter()
+            .filter(|item| {
+                matches!(
+                    self.workshop_index.source_for(&item.id),
+                    Some(crate::mods::MatchSource::Direct | crate::mods::MatchSource::Manual)
+                )
+            })
             .filter_map(|item| self.mod_workshop_id(item).map(|id| id.to_string()))
             .collect();
         if ids.is_empty() {

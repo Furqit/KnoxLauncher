@@ -411,13 +411,14 @@ pub fn download_item_with(
     if cancel.load(Ordering::SeqCst) {
         return Err(SteamcmdError::Cancelled);
     }
-    install_local(&source, mods_root, replace_existing)
+    install_local(&source, mods_root, replace_existing, id)
 }
 
 fn install_local(
     source: &Path,
     mods_root: &Path,
     replace_existing: bool,
+    workshop_id: &str,
 ) -> Result<PathBuf, SteamcmdError> {
     let mods = source.join("mods");
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -447,14 +448,20 @@ fn install_local(
         };
         let target = mods_root.join(name);
         if target.is_dir() && !replace_existing {
+            write_marker(&target, workshop_id);
             installed.get_or_insert(target);
             continue;
         }
         replace_mod_dir(&from, &target)?;
+        write_marker(&target, workshop_id);
         installed.get_or_insert(target);
     }
     installed
         .ok_or_else(|| SteamcmdError::Run("the Workshop item contains no mod folder".to_owned()))
+}
+
+fn write_marker(dir: &Path, workshop_id: &str) {
+    let _ = std::fs::write(dir.join(".knox-workshop-id"), format!("{workshop_id}\n"));
 }
 
 fn parse_download_path(line: &str) -> Option<PathBuf> {

@@ -183,6 +183,24 @@ impl KnoxApp {
         if let Some(version) = &item.version {
             tags = tags.child(mono(div(), 9.).text_color(rgb(MUTED)).child(format!("v{version}")));
         }
+        if self.workshop_index.source_for(&item.id) == Some(crate::mods::MatchSource::Title) {
+            tags = tags.child(badge("Matched by title", MUTED, CARD_2));
+            let unlink_id = item.id.clone();
+            tags = tags.child(
+                sans(div(), 10.)
+                    .id("detail-unlink-match")
+                    .tag(|| "detail-unlink-match".to_string())
+                    .role(gpui_kit::Role::Button)
+                    .aria_label("Unlink Workshop match")
+                    .interactive()
+                    .text_color(rgb(ACCENT))
+                    .hover(|el| el.text_color(rgb(TEXT)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.unlink_workshop_match(&unlink_id, cx);
+                    }))
+                    .child("Unlink"),
+            );
+        }
 
         let mut rows =
             div().w_full().rounded_sm().border_1().border_color(rgb(RULE)).overflow_hidden().child(
