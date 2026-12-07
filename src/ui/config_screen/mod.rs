@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::ui) const RESOLUTIONS: &[(&'static str, &'static str)] = &[
+pub(in crate::ui) const RESOLUTIONS: &[(&str, &str)] = &[
     ("1280 x 720", "1280x720"),
     ("1920 x 1080", "1920x1080"),
     ("1920 x 1200", "1920x1200"),

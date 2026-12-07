@@ -1,3 +1,5 @@
+#![allow(unexpected_cfgs)]
+
 use std::fs;
 use std::path::PathBuf;
 

@@ -123,6 +123,7 @@ fn gog_library_path() -> Option<PathBuf> {
 }
 
 #[cfg(any(windows, test))]
+#[allow(dead_code)]
 fn gog_library_from_config(text: &str) -> Option<PathBuf> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let library = value.get("libraryPath")?.as_str()?;

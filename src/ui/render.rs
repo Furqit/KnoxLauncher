@@ -26,7 +26,7 @@ impl KnoxApp {
                         .iter()
                         .find(|(label, _)| *label == selected.as_str())
                 {
-                    this.apply_game_control(GameControl::Resolution, *value, cx);
+                    this.apply_game_control(GameControl::Resolution, value, cx);
                 }
             },
         ));

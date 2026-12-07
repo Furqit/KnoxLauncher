@@ -207,11 +207,13 @@ fn proxy_url(version: &str) -> String {
 }
 
 #[cfg(any(windows, test))]
+#[allow(dead_code)]
 fn native_name(tag: &str) -> String {
     format!("native-{}.dll", tag.strip_prefix('v').unwrap_or(tag))
 }
 
 #[cfg(any(windows, test))]
+#[allow(dead_code)]
 fn native_url(tag: &str) -> String {
     format!(
         "https://github.com/{LEAF_PROXY_NATIVE_REPO}/releases/download/{tag}/{}",
@@ -264,6 +266,7 @@ pub fn is_jar(bytes: &[u8]) -> bool {
 }
 
 #[cfg(any(windows, test))]
+#[allow(dead_code)]
 fn is_dll(bytes: &[u8]) -> bool {
     bytes.starts_with(b"MZ")
 }
