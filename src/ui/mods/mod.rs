@@ -495,11 +495,17 @@ impl KnoxApp {
                 ))
                 .child(filters_button)
                 .child(self.mod_scope_button(cx))
+                .child(self.install_mod_button(cx))
         } else {
             self.render_mod_selection_bar(cx)
         });
 
-        if self.mods.scanning {
+        if self.mods.scanning || self.mods.install_busy.is_some() {
+            let busy = self
+                .mods
+                .install_busy
+                .as_deref()
+                .unwrap_or("Scanning installed mods & checking loader metadata...");
             page = page.child(
                 div()
                     .flex()
@@ -518,11 +524,7 @@ impl KnoxApp {
                             .items_center()
                             .gap_2()
                             .child(spinner("mods:scan-spinner", 16., ACCENT))
-                            .child(
-                                sans(div(), 12.)
-                                    .text_color(rgb(TEXT))
-                                    .child("Scanning installed mods & checking loader metadata..."),
-                            ),
+                            .child(sans(div(), 12.).text_color(rgb(TEXT)).child(busy.to_owned())),
                     )
                     .child(sans(div(), 11.).text_color(rgb(MUTED)).child("This can take a moment")),
             );
@@ -581,6 +583,11 @@ impl KnoxApp {
                         .child("Reset filters"),
                 );
             }
+            empty = empty.child(
+                sans(div(), 10.)
+                    .text_color(rgb(MUTED))
+                    .child("Drop a .zip or mod folder here to install it."),
+            );
             page = page.child(empty);
         } else {
             let by_id: std::collections::HashMap<&str, &InstalledMod> =
@@ -619,7 +626,7 @@ impl KnoxApp {
                 ))
                 .relative();
         }
-        let mut page = page;
+        let mut page = page.relative();
         if self.mods.mod_sort_menu {
             let mut options = menu_surface("mod-sort-menu", 200.).top(px(48.)).right(px(0.));
             for candidate in ModSort::ALL {
@@ -657,6 +664,25 @@ impl KnoxApp {
                 .with_priority(1),
             );
         }
+        if self.mods.install_menu {
+            let menu = menu_surface("mod-install-menu", 210.)
+                .top(px(48.))
+                .right(px(0.))
+                .child(sort_option(
+                    "mods-install-folder",
+                    "From folder...",
+                    false,
+                    cx.listener(|this, _, _, cx| this.install_manual_dialog(true, cx)),
+                ))
+                .child(sort_option(
+                    "mods-install-zip",
+                    "From zip...",
+                    false,
+                    cx.listener(|this, _, _, cx| this.install_manual_dialog(false, cx)),
+                ));
+            page = page
+                .child(deferred(surface_in("menu-mod-install", 170, -6., menu)).with_priority(1));
+        }
         page
     }
 
@@ -686,6 +712,120 @@ impl KnoxApp {
                 cx.notify();
             }))
             .child(sans(div(), 11.).child(label))
+    }
+
+    fn install_mod_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("mods-install")
+            .tag(|| "mods-install".to_string())
+            .role(gpui_kit::Role::Button)
+            .aria_label("Install mod")
+            .interactive()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(38.))
+            .flex_shrink_0()
+            .px_3()
+            .py_2()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(RULE))
+            .bg(rgb(CARD))
+            .text_color(rgb(TEXT))
+            .hover(hover_surface)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.menu_toggle_allowed() {
+                    return;
+                }
+                let open = this.mods.install_menu;
+                this.dismiss_menus(cx);
+                this.mods.install_menu = !open;
+                cx.notify();
+            }))
+            .child(icon(div(), 15.).child("add"))
+            .child(sans(div(), 11.).child("Install mod"))
+    }
+
+    fn install_picker_start(&self) -> PathBuf {
+        if let Some(install) = self.shell.session.detection.install.as_ref() {
+            let mods = install.cache_dir.join("mods");
+            if mods.is_dir() {
+                return mods;
+            }
+            if install.cache_dir.is_dir() {
+                return install.cache_dir.clone();
+            }
+        }
+        crate::model::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub(in crate::ui) fn install_manual_dialog(&mut self, folder: bool, cx: &mut Context<Self>) {
+        self.mods.install_menu = false;
+        if self.shell.session.game_running {
+            self.warn("Close Project Zomboid before installing mods", cx);
+            return;
+        }
+        if self.shell.session.detection.install.is_none() {
+            self.warn("Set the Project Zomboid folder before installing mods", cx);
+            return;
+        }
+        if !has_picker() {
+            self.warn("No picker available", cx);
+            return;
+        }
+        let start = self.install_picker_start();
+        let picked = if folder { pick_directory(&start) } else { pick_file(&start) };
+        let Some(path) = picked else {
+            self.message("Install cancelled", cx);
+            return;
+        };
+        self.install_manual_paths(vec![path], cx);
+    }
+
+    pub(in crate::ui) fn install_manual_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shell.session.game_running {
+            self.warn("Close Project Zomboid before installing mods", cx);
+            return;
+        }
+        if self.mods.scanning || self.mods.install_busy.is_some() {
+            return;
+        }
+        let Some(install) = self.shell.session.detection.install.clone() else {
+            self.warn("Set the Project Zomboid folder before installing mods", cx);
+            return;
+        };
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|path| path.exists()).collect();
+        if paths.is_empty() {
+            self.warn("That drop contained no files or folders", cx);
+            return;
+        }
+        self.mods.install_menu = false;
+        self.mods.install_busy = Some("Installing manual mods...".to_owned());
+        cx.notify();
+        let root = install.cache_dir.join("mods");
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::manual::install(&paths, &root) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.mods.install_busy = None;
+                match result {
+                    Ok(report) => {
+                        let message = format!("Installed {}", report.names.join(", "));
+                        this.rediscover(move |this, cx| this.message(message, cx), cx);
+                    }
+                    Err(error) => this.fail("Could not install the mod", &error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn render_mod_selection_bar(&self, cx: &mut Context<Self>) -> Div {

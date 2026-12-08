@@ -276,30 +276,42 @@ impl Render for KnoxApp {
                     .flex_col()
                     .child(self.render_topbar(window, cx))
                     .children(update_banner)
-                    .child(div().id("page").flex_1().min_h_0().overflow_scroll().child(
-                        div().w_full().flex().justify_center().child({
-                            let page_max = px(PAGE_GRID_WIDTH);
-                            let page = div()
-                                .w_full()
-                                .max_w(page_max)
-                                .px_6()
-                                .py_6()
-                                .flex()
-                                .flex_col()
-                                .child(content);
-                            if ANIMATE {
-                                page.with_animation(
-                                    format!("page-{}", self.shell.screen.label()),
-                                    Animation::new(Duration::from_millis(180))
-                                        .with_easing(ease_out_quint()),
-                                    |el, delta| el.opacity(delta),
-                                )
-                                .into_any_element()
-                            } else {
-                                page.into_any_element()
-                            }
-                        }),
-                    ))
+                    .child(
+                        div()
+                            .id("page")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_scroll()
+                            .when(self.shell.screen == Screen::Mods, |el| {
+                                el.on_drop::<gpui_kit::ExternalPaths>(cx.listener(
+                                    |this, paths: &gpui_kit::ExternalPaths, _, cx| {
+                                        this.install_manual_paths(paths.paths().to_vec(), cx);
+                                    },
+                                ))
+                            })
+                            .child(div().w_full().flex().justify_center().child({
+                                let page_max = px(PAGE_GRID_WIDTH);
+                                let page = div()
+                                    .w_full()
+                                    .max_w(page_max)
+                                    .px_6()
+                                    .py_6()
+                                    .flex()
+                                    .flex_col()
+                                    .child(content);
+                                if ANIMATE {
+                                    page.with_animation(
+                                        format!("page-{}", self.shell.screen.label()),
+                                        Animation::new(Duration::from_millis(180))
+                                            .with_easing(ease_out_quint()),
+                                        |el, delta| el.opacity(delta),
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    page.into_any_element()
+                                }
+                            })),
+                    )
                     .child(self.render_status(cx)),
             );
         if self.menu_open() {

@@ -452,7 +452,8 @@ fn install_local(
             installed.get_or_insert(target);
             continue;
         }
-        replace_mod_dir(&from, &target)?;
+        crate::installer::replace_dir(&from, &target)
+            .map_err(|source| SteamcmdError::Io { path: target.clone(), source })?;
         write_marker(&target, workshop_id);
         installed.get_or_insert(target);
     }
@@ -494,50 +495,6 @@ pub fn remove_item(library: &Path, id: &str) -> Result<(), SteamcmdError> {
     if target.is_dir() {
         std::fs::remove_dir_all(&target)
             .map_err(|source| SteamcmdError::Io { path: target, source })?;
-    }
-    Ok(())
-}
-
-fn replace_mod_dir(source: &Path, target: &Path) -> Result<(), SteamcmdError> {
-    let partial = target.with_extension("knox-partial");
-    let backup = target.with_extension("knox-old");
-    let _ = std::fs::remove_dir_all(&partial);
-    let _ = std::fs::remove_dir_all(&backup);
-    if let Err(error) = copy_dir(source, &partial) {
-        let _ = std::fs::remove_dir_all(&partial);
-        return Err(error);
-    }
-    if target.exists() {
-        std::fs::rename(target, &backup)
-            .map_err(|error| SteamcmdError::Io { path: target.to_path_buf(), source: error })?;
-    }
-    if let Err(error) = std::fs::rename(&partial, target) {
-        let _ = std::fs::rename(&backup, target);
-        let _ = std::fs::remove_dir_all(&partial);
-        return Err(SteamcmdError::Io { path: target.to_path_buf(), source: error });
-    }
-    let _ = std::fs::remove_dir_all(&backup);
-    Ok(())
-}
-
-fn copy_dir(source: &Path, target: &Path) -> Result<(), SteamcmdError> {
-    std::fs::create_dir_all(target)
-        .map_err(|source| SteamcmdError::Io { path: target.to_path_buf(), source })?;
-    let entries = std::fs::read_dir(source)
-        .map_err(|error| SteamcmdError::Io { path: source.to_path_buf(), source: error })?;
-    for entry in entries.filter_map(Result::ok) {
-        let from = entry.path();
-        let to = target.join(entry.file_name());
-        let metadata = std::fs::symlink_metadata(&from)
-            .map_err(|source| SteamcmdError::Io { path: from.clone(), source })?;
-        if metadata.file_type().is_symlink() {
-            return Err(SteamcmdError::Run("the Workshop item contains a symlink".to_owned()));
-        }
-        if metadata.is_dir() {
-            copy_dir(&from, &to)?;
-        } else if metadata.is_file() {
-            std::fs::copy(&from, &to).map_err(|source| SteamcmdError::Io { path: to, source })?;
-        }
     }
     Ok(())
 }

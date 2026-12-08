@@ -106,6 +106,8 @@ impl KnoxApp {
                 issues_expanded: std::collections::HashSet::new(),
                 filters_open: false,
                 mod_sort_menu: false,
+                install_menu: false,
+                install_busy: None,
                 grid_generation: 0,
                 scanning: false,
                 mod_input: None,

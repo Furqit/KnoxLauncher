@@ -7,8 +7,8 @@ pub mod services;
 pub mod ui;
 
 pub use core::{
-    activefile, config, hash, install, installer, launch, loaders, model, mods, profiles, settings,
-    share, steam, store, targets, validate,
+    activefile, config, hash, install, installer, launch, loaders, manual, model, mods, profiles,
+    settings, share, steam, store, targets, validate,
 };
 pub use model::{Install, InstallSource, LoaderKind, Platform, Target};
 #[cfg(feature = "steam")]

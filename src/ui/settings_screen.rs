@@ -572,7 +572,7 @@ impl KnoxApp {
     }
 
     pub(super) fn change_game_dir(&mut self, cx: &mut Context<Self>) {
-        if !has_folder_picker() {
+        if !has_picker() {
             self.warn("No folder picker available", cx);
             return;
         }
@@ -594,7 +594,7 @@ impl KnoxApp {
     }
 
     pub(super) fn change_cache_dir(&mut self, cx: &mut Context<Self>) {
-        if !has_folder_picker() {
+        if !has_picker() {
             self.warn("No folder picker available", cx);
             return;
         }

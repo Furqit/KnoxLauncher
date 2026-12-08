@@ -19,7 +19,7 @@ pub(super) fn open_link(url: &str) {
     crate::platform::open_url_now(url);
 }
 
-pub(super) fn has_folder_picker() -> bool {
+pub(super) fn has_picker() -> bool {
     if dialogs_disabled() {
         return false;
     }
@@ -41,19 +41,7 @@ pub(super) fn run_spec(spec: &crate::platform::CommandSpec) -> Option<PathBuf> {
     if path.is_empty() { None } else { Some(PathBuf::from(path)) }
 }
 
-pub(super) fn pick_directory(start: &Path) -> Option<PathBuf> {
-    if dialogs_disabled() {
-        return None;
-    }
-    if crate::platform::current() == Platform::Windows {
-        return run_spec(&crate::platform::folder_dialog(start));
-    }
-    let start_text = start.display().to_string();
-    let zenity_start = format!("--filename={start_text}/");
-    let candidates: [(&str, Vec<&str>); 2] = [
-        ("kdialog", vec!["--getexistingdirectory", &start_text]),
-        ("zenity", vec!["--file-selection", "--directory", &zenity_start]),
-    ];
+fn run_picker(candidates: [(&str, Vec<&str>); 2]) -> Option<PathBuf> {
     for (program, args) in candidates {
         match std::process::Command::new(program).args(&args).output() {
             Ok(output) => {
@@ -67,6 +55,39 @@ pub(super) fn pick_directory(start: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub(super) fn pick_directory(start: &Path) -> Option<PathBuf> {
+    if dialogs_disabled() {
+        return None;
+    }
+    if crate::platform::current() == Platform::Windows {
+        return run_spec(&crate::platform::folder_dialog(start));
+    }
+    let start_text = start.display().to_string();
+    let zenity_start = format!("--filename={start_text}/");
+    run_picker([
+        ("kdialog", vec!["--getexistingdirectory", &start_text]),
+        ("zenity", vec!["--file-selection", "--directory", &zenity_start]),
+    ])
+}
+
+pub(super) fn pick_file(start: &Path) -> Option<PathBuf> {
+    if dialogs_disabled() {
+        return None;
+    }
+    if crate::platform::current() == Platform::Windows {
+        return run_spec(&crate::platform::file_dialog(start));
+    }
+    let start_text = start.display().to_string();
+    let zenity_start = format!("--filename={start_text}/");
+    run_picker([
+        ("kdialog", vec!["--getopenfilename", &start_text, "*.zip"]),
+        (
+            "zenity",
+            vec!["--file-selection", "--file-filter=Zip archives (*.zip) | *.zip", &zenity_start],
+        ),
+    ])
 }
 
 pub(super) fn relative_time(stamp: Option<u64>) -> String {

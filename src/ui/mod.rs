@@ -410,6 +410,8 @@ struct ModsState {
     issues_expanded: std::collections::HashSet<String>,
     filters_open: bool,
     mod_sort_menu: bool,
+    install_menu: bool,
+    install_busy: Option<String>,
     grid_generation: u64,
     scanning: bool,
     mod_input: Option<gpui_kit::Entity<InputState>>,

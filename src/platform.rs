@@ -256,6 +256,15 @@ pub fn folder_dialog(start: &Path) -> CommandSpec {
     powershell(script)
 }
 
+#[must_use]
+pub fn file_dialog(start: &Path) -> CommandSpec {
+    let script = format!(
+        "$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.InitialDirectory = {}; $d.Filter = 'Zip archives (*.zip)|*.zip|All files (*.*)|*.*'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ $d.FileName }}",
+        ps_quote(&start.display().to_string())
+    );
+    powershell(script)
+}
+
 fn powershell(script: String) -> CommandSpec {
     CommandSpec::new(
         "powershell",

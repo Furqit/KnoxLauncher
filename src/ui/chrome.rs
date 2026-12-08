@@ -327,6 +327,7 @@ impl KnoxApp {
             || self.browse.browse_filters_open
             || self.mods.mod_sort_menu
             || self.mods.filters_open
+            || self.mods.install_menu
             || self.downloads.downloads_open
             || self.shell.quickfix_open
     }
@@ -406,7 +407,8 @@ impl KnoxApp {
             || self.downloads.downloads_open
             || self.shell.quickfix_open
             || self.mods.filters_open
-            || self.mods.mod_sort_menu;
+            || self.mods.mod_sort_menu
+            || self.mods.install_menu;
         self.profiles.profile_menu = false;
         self.profiles.profile_actions = None;
         self.mods.mod_row_menu = None;
@@ -416,6 +418,7 @@ impl KnoxApp {
         self.shell.quickfix_open = false;
         self.mods.filters_open = false;
         self.mods.mod_sort_menu = false;
+        self.mods.install_menu = false;
         self.mods.mod_pending = None;
         self.browse.browse_pending = None;
         if changed {
@@ -487,6 +490,7 @@ impl KnoxApp {
             || self.shell.quickfix_open
             || self.mods.filters_open
             || self.mods.mod_sort_menu
+            || self.mods.install_menu
         {
             self.dismiss_menus(cx);
             return;

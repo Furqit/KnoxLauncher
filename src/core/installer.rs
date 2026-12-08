@@ -20,6 +20,49 @@ pub fn dedupe(mods: Vec<InstalledMod>) -> Vec<InstalledMod> {
     kept
 }
 
+pub(crate) fn replace_dir(source: &Path, target: &Path) -> io::Result<()> {
+    let partial = target.with_extension("knox-partial");
+    let backup = target.with_extension("knox-old");
+    let _ = std::fs::remove_dir_all(&partial);
+    let _ = std::fs::remove_dir_all(&backup);
+    if let Err(error) = copy_dir(source, &partial) {
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(error);
+    }
+    if target.exists() {
+        std::fs::rename(target, &backup)?;
+    }
+    if let Err(error) = std::fs::rename(&partial, target) {
+        let _ = std::fs::rename(&backup, target);
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(error);
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+    Ok(())
+}
+
+fn copy_dir(source: &Path, target: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let metadata = std::fs::symlink_metadata(&from)?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the folder contains a symlink",
+            ));
+        }
+        if metadata.is_dir() {
+            copy_dir(&from, &to)?;
+        } else if metadata.is_file() {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn cache_dirs(install: &Install, id: &str) -> Vec<PathBuf> {
     let root = install.cache_dir.join("mods");
     let Ok(entries) = std::fs::read_dir(root) else {

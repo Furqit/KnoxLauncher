@@ -5,6 +5,7 @@ pub mod install;
 pub mod installer;
 pub mod launch;
 pub mod loaders;
+pub mod manual;
 pub mod model;
 pub mod mods;
 pub mod profiles;
