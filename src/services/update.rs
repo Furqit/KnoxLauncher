@@ -491,18 +491,43 @@ pub fn restart_and_install(path: &Path, update: &AvailableUpdate) -> Result<(), 
 
     let exe = std::env::current_exe()
         .map_err(|source| UpdateError::Io { path: PathBuf::from("current executable"), source })?;
-    let mut command = Command::new(&exe);
+    let helper = helper_program(&exe, directory)?;
+    helper_command(&helper, &request_path, std::process::id(), &exe)
+        .spawn()
+        .map(|_| ())
+        .map_err(|source| UpdateError::Io { path: helper, source })
+}
+
+fn helper_program(exe: &Path, directory: &Path) -> Result<PathBuf, UpdateError> {
+    #[cfg(windows)]
+    {
+        let helper = directory.join("knox-update-helper.exe");
+        fs::copy(exe, &helper)
+            .map_err(|source| UpdateError::Io { path: helper.clone(), source })?;
+        Ok(helper)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = directory;
+        Ok(exe.to_path_buf())
+    }
+}
+
+fn helper_command(program: &Path, request: &Path, parent: u32, target: &Path) -> Command {
+    let mut command = Command::new(program);
     command
         .arg(HELPER_FLAG)
-        .arg(&request_path)
+        .arg(request)
         .arg("--knox-update-parent")
-        .arg(std::process::id().to_string());
+        .arg(parent.to_string())
+        .arg("--knox-update-target")
+        .arg(target);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         command.creation_flags(0x0800_0000);
     }
-    command.spawn().map(|_| ()).map_err(|source| UpdateError::Io { path: exe, source })
+    command
 }
 
 pub fn run_helper() -> bool {
@@ -510,26 +535,31 @@ pub fn run_helper() -> bool {
     if !args.iter().any(|arg| arg == HELPER_FLAG) {
         return false;
     }
-    let Some((request, parent)) = helper_request(&args) else {
+    let Some((request, parent, target)) = helper_request(&args) else {
         log_update("update helper received incomplete arguments");
         return true;
     };
     wait_for_parent(parent);
-    if let Err(error) = install_request(&request) {
+    if let Err(error) = install_request(&request, target.as_deref()) {
         log_update(&format!("update failed: {error}"));
         record_failure(&error.to_string());
     }
     true
 }
 
-fn helper_request(args: &[String]) -> Option<(PathBuf, u32)> {
+fn helper_request(args: &[String]) -> Option<(PathBuf, u32, Option<PathBuf>)> {
     let mut request = None;
     let mut parent = None;
+    let mut target = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--knox-update-parent" => {
                 parent = args.get(index + 1).and_then(|value| value.parse().ok());
+                index += 2;
+            }
+            "--knox-update-target" => {
+                target = args.get(index + 1).map(PathBuf::from);
                 index += 2;
             }
             HELPER_FLAG => {
@@ -539,10 +569,10 @@ fn helper_request(args: &[String]) -> Option<(PathBuf, u32)> {
             _ => index += 1,
         }
     }
-    Some((request?, parent?))
+    Some((request?, parent?, target))
 }
 
-fn install_request(request_path: &Path) -> Result<(), UpdateError> {
+fn install_request(request_path: &Path, target: Option<&Path>) -> Result<(), UpdateError> {
     let directory = fs::canonicalize(update_dir()?)
         .map_err(|source| UpdateError::Io { path: request_path.to_path_buf(), source })?;
     let request_path = fs::canonicalize(request_path)
@@ -624,7 +654,7 @@ fn install_request(request_path: &Path) -> Result<(), UpdateError> {
             message: "cannot locate the running AppImage".to_owned(),
         });
     }
-    let target = install_target(kind);
+    let target = install_target(kind, target);
     if let Err(error) = apply_update(&staged, kind, &target) {
         let _ = fs::remove_file(&staged);
         return Err(error);
@@ -667,11 +697,14 @@ fn verify_file(path: &Path, expected: &str) -> bool {
     hash_file(path).is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
 }
 
-fn install_target(kind: AssetKind) -> PathBuf {
+fn install_target(kind: AssetKind, requested: Option<&Path>) -> PathBuf {
     if kind == AssetKind::AppImage
         && let Some(path) = std::env::var_os("APPIMAGE")
     {
         return PathBuf::from(path);
+    }
+    if let Some(path) = requested {
+        return path.to_path_buf();
     }
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("knox-launcher"))
 }
